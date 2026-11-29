@@ -41,7 +41,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 1.1rem; }
-.settings-link { margin-left: auto; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
+.settings-link { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
 .settings-link.active, .settings-link:hover { color: var(--text); background: var(--surface); }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
 
@@ -217,3 +217,22 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 #toast button { background: none; border: 0; color: #b07800; font-weight: 700; cursor: pointer; padding: 0; }
 @media (min-width: 760px) { #toast { bottom: 24px; } }
+
+/* ---- Sync ---- */
+.sync-badge { margin-left: auto; position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
+.sync-badge i { position: absolute; right: 6px; bottom: 8px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--bg); background: var(--muted); }
+.sync-badge[data-state=ok] { color: var(--good); }
+.sync-badge[data-state=ok] i { background: var(--good); }
+.sync-badge[data-state=syncing] i { background: var(--accent); animation: pulse 1s infinite; }
+.sync-badge[data-state=offline] i { background: var(--accent); }
+.sync-badge[data-state=error] { color: var(--danger); }
+.sync-badge[data-state=error] i, .sync-badge[data-state=off] i { background: var(--danger); }
+@keyframes pulse { 50% { opacity: .3; } }
+.pill { font-size: 0.72rem; font-weight: 600; border-radius: 999px; padding: 2px 8px; margin-left: 6px; vertical-align: middle; border: 1px solid var(--line); color: var(--muted); }
+.pill.ok { color: var(--good); border-color: var(--good); }
+.pill.error { color: var(--danger); border-color: var(--danger); }
+.pill.offline, .pill.syncing { color: var(--accent); border-color: var(--accent); }
+.steps { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+code { background: var(--surface-2); border-radius: 4px; padding: 1px 5px; font-size: 0.9em; word-break: break-all; }
+.banner + .banner { margin-top: -8px; }
+.panel + .panel { margin-top: 16px; }

@@ -27,7 +27,7 @@ const KEY = 'state';
 export const SCHEMA_VERSION = 1;
 
 function emptyState() {
-  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [] };
+  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {} };
 }
 
 let state = emptyState();
@@ -70,8 +70,8 @@ function migrate(s) {
 }
 
 let saveTimer = null;
-function save() {
-  listeners.forEach((fn) => fn(state));
+function save(fromSync = false) {
+  listeners.forEach((fn) => fn(state, fromSync));
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     idb('readwrite', (s) => s.put(state, KEY)).catch((e) => console.error('Save failed', e));
@@ -104,7 +104,10 @@ function touch(e) { e.updatedAt = new Date().toISOString(); }
 
 export function saveMovie(snapshot) {
   if (!snapshot || !snapshot.id) return;
-  state.movies[String(snapshot.id)] = snapshot;
+  // Keep the stored copy small: the full text is fetched fresh when online.
+  const { overview, tagline, ...slim } = snapshot;
+  slim.cast = (snapshot.cast || []).slice(0, 8).map(({ id, name, character }) => ({ id, name, character }));
+  state.movies[String(snapshot.id)] = slim;
   save();
 }
 
@@ -143,6 +146,7 @@ export function setWatchlist(movieId, on) {
 
 export function addWatch({ movieId, date, rating = null, note = '' }) {
   const w = { id: uid(), movieId: String(movieId), date, rating: rating || null, note: note.trim(), createdAt: new Date().toISOString(), source: 'app' };
+  w.updatedAt = w.createdAt;
   state.watches.push(w);
   const e = entry(movieId);
   e.watchlist = false;
@@ -155,18 +159,20 @@ export function addWatch({ movieId, date, rating = null, note = '' }) {
 export function updateWatch(id, patch) {
   const w = state.watches.find((x) => x.id === id);
   if (!w) return;
-  Object.assign(w, patch, { note: (patch.note ?? w.note).trim() });
+  Object.assign(w, patch, { note: (patch.note ?? w.note).trim(), updatedAt: new Date().toISOString() });
   if (patch.rating) { const e = entry(w.movieId); e.rating = patch.rating; touch(e); }
   save();
 }
 
 export function deleteWatch(id) {
   state.watches = state.watches.filter((x) => x.id !== id);
+  state.deletedWatches[id] = new Date().toISOString(); // remembered so other devices delete it too
   save();
 }
 
 export function restoreWatch(w) {
-  if (!state.watches.some((x) => x.id === w.id)) state.watches.push(w);
+  delete state.deletedWatches[w.id];
+  if (!state.watches.some((x) => x.id === w.id)) state.watches.push({ ...w, updatedAt: new Date().toISOString() });
   save();
 }
 
@@ -217,6 +223,63 @@ export function counts(today = new Date()) {
   };
 }
 
+// ---- Merging (sync between devices) ---------------------------------------
+//
+// Two copies of the log are combined so nothing is lost:
+//   watches  - union by id; the copy edited last wins; a delete wins if it
+//              happened after the last edit.
+//   library  - per movie, the copy changed last wins.
+//   movies   - union; the fresher snapshot wins.
+
+const stamp = (w) => w.updatedAt || w.createdAt || '';
+const later = (a, b) => ((a || '') >= (b || '') ? a : b);
+
+export function merge(a, b) {
+  const out = emptyState();
+  for (const id of new Set([...Object.keys(a.movies || {}), ...Object.keys(b.movies || {})])) {
+    const x = a.movies?.[id], y = b.movies?.[id];
+    out.movies[id] = !y ? x : !x ? y : (x.fetchedAt || '') >= (y.fetchedAt || '') ? x : y;
+  }
+  for (const id of new Set([...Object.keys(a.library || {}), ...Object.keys(b.library || {})])) {
+    const x = a.library?.[id], y = b.library?.[id];
+    out.library[id] = !y ? x : !x ? y : (x.updatedAt || '') >= (y.updatedAt || '') ? x : y;
+  }
+  for (const src of [a.deletedWatches || {}, b.deletedWatches || {}]) {
+    for (const [id, t] of Object.entries(src)) out.deletedWatches[id] = later(out.deletedWatches[id], t);
+  }
+  const byId = new Map();
+  for (const w of [...(a.watches || []), ...(b.watches || [])]) {
+    const have = byId.get(w.id);
+    if (!have || stamp(w) > stamp(have)) byId.set(w.id, w);
+  }
+  out.watches = [...byId.values()].filter((w) => !(out.deletedWatches[w.id] > stamp(w)));
+  return out;
+}
+
+// Order-independent text form, used to tell whether two copies are identical.
+export function fingerprint(s) {
+  const sortKeys = (v) => Array.isArray(v) ? v.map(sortKeys)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v;
+  const base = { ...emptyState(), ...s };
+  return JSON.stringify(sortKeys({ ...base, watches: [...base.watches].sort((x, y) => x.id.localeCompare(y.id)) }));
+}
+
+export function isValid(data) {
+  return !!data && typeof data === 'object' && typeof data.library === 'object' && Array.isArray(data.watches);
+}
+
+// Fold a copy from the cloud into this device. Returns true if this device changed.
+export function applyRemote(remote) {
+  const before = fingerprint(state);
+  const merged = merge(state, remote);
+  if (fingerprint(merged) === before) return false;
+  state = merged;
+  save(true);
+  return true;
+}
+
+export function serialize() { return JSON.stringify({ app: 'movie-tracker', savedAt: new Date().toISOString(), ...state }); }
+
 // ---- Backup -------------------------------------------------------------
 
 export function exportJson() {
@@ -225,11 +288,12 @@ export function exportJson() {
 
 export function importJson(text) {
   const data = JSON.parse(text);
-  if (!data || typeof data !== 'object' || !data.library || !Array.isArray(data.watches)) {
+  if (!isValid(data)) {
     throw new Error("That file doesn't look like a Movie tracker backup.");
   }
   const { app, exportedAt, ...rest } = data;
-  state = migrate(rest);
+  // Adds to what is already here rather than replacing it.
+  state = merge(state, migrate(rest));
   save();
   return state;
 }

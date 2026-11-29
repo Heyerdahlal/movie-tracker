@@ -18,9 +18,18 @@ Rating a movie you haven't marked yet also counts it as seen.
 
 ## Your data
 
-Everything is stored on the device in IndexedDB as one JSON document (see the
-top of `js/db.js` for the model). Settings → Download backup saves it as a JSON
-file; Restore from backup loads it on any device.
+The log is one JSON document (see the top of `js/db.js` for the model). The
+working copy lives on the device in IndexedDB, so the app is fast and works
+offline.
+
+**Sync** (Settings → Sync) saves that document automatically to
+`reel-log.json` in a private GitHub repository of your own
+(`movie-tracker-data`), using a fine-grained token limited to that one
+repository. Every device with the token reads and writes the same file, and
+changes from several devices are merged (`merge()` in `js/db.js`, transport in
+`js/sync.js`). The token is kept only in the browser's localStorage.
+
+Settings also has Download backup / Restore from backup for a manual copy.
 
 Each movie you touch gets a snapshot of its TMDB details (runtime, genres,
 directors, cast, country, language, IMDb id) so version 2 stats and imports

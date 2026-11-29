@@ -1,5 +1,6 @@
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
+import * as sync from './sync.js';
 
 const app = document.getElementById('app');
 const modal = document.getElementById('modal');
@@ -124,6 +125,7 @@ function home(view) {
     const wl = db.watchlistIds().slice(0, 12);
     const empty = db.watchedIds().size === 0 && wl.length === 0;
     app.innerHTML = `
+      ${sync.isOn() ? '' : `<div class="banner">Your log is only saved on this device right now. <a href="#/settings">Turn on sync</a> so it's safe and follows you to any phone or computer.</div>`}
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
       <form class="searchbar" id="homeSearch" role="search">
         <input type="search" name="q" placeholder="Search for a movie" aria-label="Search for a movie" autocomplete="off">
@@ -333,7 +335,9 @@ function movie(view, id) {
   tmdb.details(id).then((snap) => {
     if (current !== view) return;
     m = snap;
-    if (db.getEntry(id)) db.saveMovie(snap); // keep library copies current
+    // Refresh the stored copy now and then, not on every visit (each save syncs).
+    const stored = db.getMovie(id);
+    if (db.getEntry(id) && (!stored || Date.now() - Date.parse(stored.fetchedAt || 0) > 30 * 864e5)) db.saveMovie(snap);
     shell();
   }).catch((e) => {
     if (current !== view) return;
@@ -525,7 +529,31 @@ function settings(view) {
     const c = db.counts();
     let persisted = null;
     try { persisted = await navigator.storage?.persisted?.(); } catch {}
+    const st = sync.getStatus();
+    const when = st.at ? new Date(st.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    const syncPanel = sync.isOn() ? `
+      <section class="panel">
+        <h2>Sync <span class="pill ${st.state}">${{ ok: 'On', syncing: 'Syncing…', offline: 'Offline', error: 'Problem' }[st.state] || 'On'}</span></h2>
+        <p class="small">Your log is saved to your private GitHub repository <b>${esc(sync.repoName())}</b> and kept the same on every device where you've pasted your sync code.</p>
+        <p class="small muted" id="syncLine">${st.state === 'error' || st.state === 'offline' ? esc(st.message) : when ? `Last synced ${esc(when)}.` : ''}</p>
+        <div class="row"><button class="btn" id="syncNow" type="button">Sync now</button><button class="btn danger" id="syncOff" type="button">Turn off on this device</button></div>
+      </section>` : `
+      <section class="panel">
+        <h2>Sync <span class="pill off">Off</span></h2>
+        <p class="small">Right now your log lives only in this browser. Turn on sync and it is saved to a private space in your own GitHub account, automatically, and is the same on every phone and computer you use. A new phone just needs the same code pasted in.</p>
+        <ol class="steps small">
+          <li><b>Create the storage.</b> Open <a href="https://github.com/new?name=movie-tracker-data&visibility=private" target="_blank" rel="noopener">github.com/new</a>, name it <code>movie-tracker-data</code>, choose <b>Private</b>, and press <b>Create repository</b>.</li>
+          <li><b>Create your sync code.</b> Open <a href="https://github.com/settings/personal-access-tokens/new?name=Reel+Log&amp;contents=write&amp;expires_in=none" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>. Name it <code>Reel Log</code>. Set Expiration to <b>No expiration</b>. Under Repository access choose <b>Only select repositories</b> and pick <code>movie-tracker-data</code>. Under Permissions, add <b>Contents</b> and set it to <b>Read and write</b>. Press <b>Generate token</b> and copy the code that starts with <code>github_pat_</code>.</li>
+          <li><b>Paste it here</b> and press Turn on. Do this once on each device.</li>
+        </ol>
+        <form id="syncForm" class="row">
+          <input type="password" name="token" placeholder="Paste your sync code (github_pat_…)" autocomplete="off" aria-label="Sync code">
+          <button class="btn primary" type="submit">Turn on</button>
+        </form>
+        <p id="syncLine" class="small muted">The code can only reach that one repository, and it is kept only on this device.</p>
+      </section>`;
     app.innerHTML = `<h1>Settings</h1>
+      ${syncPanel}
       <section class="panel">
         <h2>TMDB key</h2>
         <p class="small">Movie search uses The Movie Database, which is free for personal use. Create an account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then copy the <b>API Read Access Token</b> (or API Key) from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> and paste it here. It's stored only on this device.</p>
@@ -536,8 +564,8 @@ function settings(view) {
         <p id="keyStatus" class="small muted">${tmdb.hasKey() ? 'A key is saved.' : 'No key saved yet.'}</p>
       </section>
       <section class="panel">
-        <h2>Your data</h2>
-        <p class="small">Everything you log is saved on this device, in this browser. ${persisted ? 'The browser has agreed to keep it safe from automatic clean-up.' : ''} Download a backup now and then, and use the same file to move your log to another device.</p>
+        <h2>Backup file</h2>
+        <p class="small">An extra copy for your own peace of mind. Download saves your whole log as one file. Restore adds everything from a file back into your log.</p>
         <p class="small muted">${plural(c.moviesSeen, 'movie')} seen · ${plural(c.diaryEntries, 'diary entry', 'diary entries')} · ${plural(c.watchlist, 'film')} on watchlist</p>
         <div class="row">
           <button class="btn" id="exportBtn" type="button">Download backup</button>
@@ -546,6 +574,30 @@ function settings(view) {
         </div>
       </section>
       <p class="muted small center">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
+    const syncForm = app.querySelector('#syncForm');
+    if (syncForm) syncForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const line = app.querySelector('#syncLine');
+      const btn = syncForm.querySelector('button');
+      btn.disabled = true;
+      line.textContent = 'Checking with GitHub…';
+      try {
+        const repo = await sync.connect(new FormData(syncForm).get('token'));
+        toast(`Sync is on · ${plural(db.counts().moviesSeen, 'movie')} seen`);
+        render();
+      } catch (err) {
+        line.textContent = err.code === 'offline' ? "Couldn't reach GitHub. Check your connection and try again." : err.message;
+        btn.disabled = false;
+      }
+    });
+    const syncNowBtn = app.querySelector('#syncNow');
+    if (syncNowBtn) syncNowBtn.onclick = async () => { syncNowBtn.disabled = true; await sync.syncNow(); render(); };
+    const syncOff = app.querySelector('#syncOff');
+    if (syncOff) syncOff.onclick = () => {
+      if (!confirm('Stop syncing on this device? Your log stays here and in GitHub, but new changes on this device will not be saved to GitHub.')) return;
+      sync.disconnect();
+      render();
+    };
     app.querySelector('#keyForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const status = app.querySelector('#keyStatus');
@@ -572,7 +624,7 @@ function settings(view) {
         const text = await file.text();
         const preview = JSON.parse(text);
         const n = (preview.watches || []).length;
-        if (!confirm(`Replace everything on this device with this backup (${n} diary entries)?`)) return;
+        if (!confirm(`Add everything from this backup to your log (${n} diary entries)? Nothing you already have is removed.`)) return;
         db.importJson(text);
         await db.flush();
         toast('Backup restored');
@@ -588,10 +640,20 @@ function settings(view) {
   render();
 }
 
+// Small cloud in the top bar that shows whether the log is safely synced.
+const syncBadge = document.getElementById('syncBadge');
+const SYNC_LABEL = { off: 'Sync is off', syncing: 'Syncing', ok: 'Synced', offline: 'Offline, will sync later', error: 'Sync problem' };
+sync.onStatus((st) => {
+  syncBadge.dataset.state = st.state;
+  syncBadge.title = SYNC_LABEL[st.state];
+  syncBadge.setAttribute('aria-label', SYNC_LABEL[st.state]);
+});
+
 // ---- Start -----------------------------------------------------------------
 
 await db.load();
 route();
+sync.start();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
