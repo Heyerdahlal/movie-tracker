@@ -1,7 +1,7 @@
 {
   "name": "Reel Log",
   "short_name": "Reel Log",
-  "description": "A personal movie log: search, log watches, rate, keep a watchlist and diary.",
+  "description": "A personal movie and TV log: search, log watches and episodes, rate, keep a watchlist, diary and stats.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

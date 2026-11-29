@@ -1,6 +1,6 @@
 # Reel Log
 
-A personal movie log. Search movies (TMDB), mark ones you've seen, log dated
+A personal movie and TV log. Search movies (TMDB), mark ones you've seen, log dated
 watches with a rating and note, keep a watchlist and a diary. Works on phone and
 computer, and can be installed to the home screen.
 
@@ -15,6 +15,27 @@ static host works (GitHub Pages is the plan).
   diary. Log it again for a rewatch.
 
 Rating a movie you haven't marked yet also counts it as seen.
+
+## TV shows
+
+Search finds movies and shows together (original and alternative titles work,
+so anime and K-dramas can be found by their native or romanised names). On a
+show you can:
+
+- **Watched S1 E5**: logs the next episode in the diary for today (also the
+  **+1 episode** button on Home and in Library → Shows).
+- **Log episodes…**: a range in one go (a binge is one diary line), with a
+  date, or ticked "I don't remember when" to count them without one.
+- **Seen it all** / **Mark season seen**: count everything aired, no date.
+- Tap episodes to tick them, or switch to "everything up to it" to catch up a
+  long anime in one tap.
+
+## Stats
+
+Stats has all time or any year: hours, movies vs shows, hours per month/year,
+streaks, day of week, genres, languages, decades, directors, actors, rating
+spread, most episodes, most rewatched, highest rated, milestones, and a
+year in review (`#/review/2026`). Undated "seen" items count in all time only.
 
 ## Your data
 

@@ -20,6 +20,22 @@
 //
 // A movie counts as watched if library.seen is true OR it has any watch.
 // Only watches (dated) appear in the diary and in time-based stats.
+//
+// TV shows live in the same three collections under keys "tv:<tmdbId>", so
+// older copies of the app keep (and sync) show data untouched:
+//
+//   movies["tv:1396"]   ShowSnapshot, kind "tv", with a seasons list
+//                       ({ n, name, episodes, airDate, runtime }) and the last
+//                       aired episode, so progress works offline.
+//   library["tv:1396"]  { kind: "tv", rating, watchlist, eps, ... }
+//                       eps = episodes seen with no date ("seen sometime"),
+//                       per season, as compact ranges: { "1": { r: "1-24", at } }.
+//                       Each season merges on its own between devices.
+//   watches[]           a dated TV entry has kind "tv", season, and eps
+//                       ("5" or "1-8" for a binge), so one diary line can hold
+//                       a whole evening of episodes.
+//
+// An episode counts as seen if it is in eps OR in any dated TV entry.
 
 const DB_NAME = 'movie-tracker';
 const STORE = 'kv';
@@ -90,13 +106,46 @@ function uid() {
   return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 }
 
+export const isTv = (key) => String(key).startsWith('tv:');
+export const showKey = (id) => (isTv(id) ? String(id) : `tv:${id}`);
+export const tmdbIdOf = (key) => String(key).replace(/^tv:/, '');
+
 function entry(movieId) {
   const id = String(movieId);
   if (!state.library[id]) {
     state.library[id] = { seen: false, rating: null, watchlist: false, watchlistAddedAt: null, seenMarkedAt: null, updatedAt: null };
   }
+  if (isTv(id) && !state.library[id].eps) { state.library[id].kind = 'tv'; state.library[id].eps = {}; }
   return state.library[id];
 }
+
+// ---- Episode ranges ---------------------------------------------------------
+// "1-12,14,20-24" <-> [1..12, 14, 20..24]. Keeps a 1,000 episode anime tiny.
+
+export function parseRanges(str) {
+  const out = new Set();
+  for (const part of String(str || '').split(',')) {
+    const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) continue;
+    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    for (let i = Math.min(a, b); i <= Math.max(a, b) && i - a < 100000; i++) out.add(i);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
+export function toRanges(nums) {
+  const list = [...new Set(nums)].filter((n) => Number.isInteger(n) && n >= 0).sort((x, y) => x - y);
+  const parts = [];
+  for (let i = 0; i < list.length; i++) {
+    let j = i;
+    while (j + 1 < list.length && list[j + 1] === list[j] + 1) j++;
+    parts.push(j > i ? `${list[i]}-${list[j]}` : `${list[i]}`);
+    i = j;
+  }
+  return parts.join(',');
+}
+
+export const rangeSize = (str) => parseRanges(str).length;
 
 function touch(e) { e.updatedAt = new Date().toISOString(); }
 
@@ -156,11 +205,24 @@ export function addWatch({ movieId, date, rating = null, note = '' }) {
   return w;
 }
 
+// A dated TV entry: one or more episodes of one season, watched on a day.
+export function addEpisodeWatch({ showId, season, episodes, date, rating = null, note = '' }) {
+  const key = showKey(showId);
+  const now = new Date().toISOString();
+  const w = { id: uid(), movieId: key, kind: 'tv', season: Number(season), eps: toRanges(episodes), date, rating: rating || null, note: (note || '').trim(), createdAt: now, updatedAt: now, source: 'app' };
+  state.watches.push(w);
+  const e = entry(key);
+  e.watchlist = false;
+  touch(e);
+  save();
+  return w;
+}
+
 export function updateWatch(id, patch) {
   const w = state.watches.find((x) => x.id === id);
   if (!w) return;
   Object.assign(w, patch, { note: (patch.note ?? w.note).trim(), updatedAt: new Date().toISOString() });
-  if (patch.rating) { const e = entry(w.movieId); e.rating = patch.rating; touch(e); }
+  if (patch.rating && !isTv(w.movieId)) { const e = entry(w.movieId); e.rating = patch.rating; touch(e); }
   save();
 }
 
@@ -191,9 +253,10 @@ export function isWatched(movieId) {
   return !!(state.library[id]?.seen) || state.watches.some((w) => w.movieId === id);
 }
 
+// Movies only. Shows have their own helpers below.
 export function watchedIds() {
-  const ids = new Set(state.watches.map((w) => w.movieId));
-  for (const [id, e] of Object.entries(state.library)) if (e.seen) ids.add(id);
+  const ids = new Set(state.watches.filter((w) => !isTv(w.movieId)).map((w) => w.movieId));
+  for (const [id, e] of Object.entries(state.library)) if (e.seen && !isTv(id)) ids.add(id);
   return ids;
 }
 
@@ -204,19 +267,212 @@ export function watchlistIds() {
     .map(([id]) => id);
 }
 
+// ---- Shows ----------------------------------------------------------------
+
+export function getShow(id) { return state.movies[showKey(id)] || null; }
+
+export function saveShow(snapshot) {
+  if (!snapshot || !snapshot.id) return;
+  const { overview, tagline, ...slim } = snapshot;
+  slim.cast = (snapshot.cast || []).slice(0, 8).map(({ id, name, character }) => ({ id, name, character }));
+  const key = showKey(snapshot.id);
+  // Keep season runtimes learned from season pages if the new copy lacks them.
+  const old = state.movies[key];
+  if (old?.seasons) for (const s of slim.seasons || []) {
+    const o = old.seasons.find((x) => x.n === s.n);
+    if (o?.runtime && !s.runtime) s.runtime = o.runtime;
+  }
+  state.movies[key] = slim;
+  save();
+}
+
+// Remember a season's real episode length once it has been looked up.
+export function noteSeasonRuntime(id, n, runtime) {
+  const show = getShow(id);
+  const s = show?.seasons?.find((x) => x.n === Number(n));
+  if (!s || !runtime || s.runtime === runtime || !state.library[showKey(id)]) return;
+  s.runtime = runtime;
+  save();
+}
+
+// Episodes of a season that have aired, as far as the stored copy knows.
+export function airedCount(show, n) {
+  const s = show?.seasons?.find((x) => x.n === Number(n));
+  if (!s) return 0;
+  const last = show.lastAired;
+  if (!last || n === 0) return s.episodes || 0;
+  if (n < last.season) return s.episodes || 0;
+  if (n === last.season) return Math.min(last.episode, s.episodes || last.episode);
+  return 0;
+}
+
+export function runtimeFor(show, n) {
+  const s = show?.seasons?.find((x) => x.n === Number(n));
+  return s?.runtime || show?.episodeRuntime || 0;
+}
+
+// season number -> Set of episode numbers seen (undated and dated together)
+export function seenEpisodes(id) {
+  const key = showKey(id);
+  const map = new Map();
+  const add = (n, nums) => { if (!map.has(n)) map.set(n, new Set()); nums.forEach((x) => map.get(n).add(x)); };
+  for (const [n, v] of Object.entries(state.library[key]?.eps || {})) add(Number(n), parseRanges(v.r));
+  for (const w of state.watches) if (w.movieId === key && w.kind === 'tv') add(Number(w.season), parseRanges(w.eps));
+  return map;
+}
+
+export function undatedEps(id) {
+  const out = {};
+  for (const [n, v] of Object.entries(state.library[showKey(id)]?.eps || {})) out[n] = parseRanges(v.r);
+  return out;
+}
+
+// Mark (or unmark) episodes as seen with no date.
+// Unmarking also needs the dated entries gone, so that is reported back.
+export function setEpisodesSeen(id, season, nums, on) {
+  const key = showKey(id);
+  const e = entry(key);
+  const n = String(season);
+  const have = new Set(parseRanges(e.eps[n]?.r));
+  nums.forEach((x) => (on ? have.add(x) : have.delete(x)));
+  e.eps[n] = { r: toRanges([...have]), at: new Date().toISOString() };
+  if (on) e.watchlist = false;
+  touch(e);
+  save();
+}
+
+// Put back an exact earlier eps map (used by Undo).
+export function restoreEps(id, epsCopy, watchlist) {
+  const e = entry(showKey(id));
+  const now = new Date().toISOString();
+  const seasons = new Set([...Object.keys(e.eps), ...Object.keys(epsCopy || {})]);
+  for (const n of seasons) e.eps[n] = { r: epsCopy?.[n]?.r || '', at: now };
+  if (watchlist !== undefined) e.watchlist = watchlist;
+  touch(e);
+  save();
+}
+
+export function markAllAired(id) {
+  const key = showKey(id);
+  const show = getShow(key);
+  if (!show) return 0;
+  const e = entry(key);
+  const now = new Date().toISOString();
+  let added = 0;
+  const seen = seenEpisodes(key);
+  for (const s of show.seasons || []) {
+    if (s.n === 0) continue;
+    const count = airedCount(show, s.n);
+    if (!count) continue;
+    const have = new Set(parseRanges(e.eps[String(s.n)]?.r));
+    for (let i = 1; i <= count; i++) { if (!seen.get(s.n)?.has(i)) added++; have.add(i); }
+    e.eps[String(s.n)] = { r: toRanges([...have]), at: now };
+  }
+  e.watchlist = false;
+  touch(e);
+  save();
+  return added;
+}
+
+export function showProgress(id, show = null) {
+  const key = showKey(id);
+  show = show || getShow(key);
+  const seen = seenEpisodes(key);
+  let total = 0, done = 0, next = null, lastSeen = null;
+  const seasons = (show?.seasons || []).filter((s) => s.n > 0).sort((a, b) => a.n - b.n);
+  for (const s of seasons) {
+    const aired = airedCount(show, s.n);
+    total += aired;
+    const set = seen.get(s.n) || new Set();
+    for (let i = 1; i <= aired; i++) if (set.has(i)) { done++; lastSeen = { season: s.n, episode: i }; }
+  }
+  // Next = the first aired, unseen episode after the furthest one seen; else the first gap.
+  const findFrom = (fromSeason, fromEp) => {
+    for (const s of seasons) {
+      if (s.n < fromSeason) continue;
+      const aired = airedCount(show, s.n);
+      const set = seen.get(s.n) || new Set();
+      for (let i = s.n === fromSeason ? fromEp : 1; i <= aired; i++) if (!set.has(i)) return { season: s.n, episode: i };
+    }
+    return null;
+  };
+  next = lastSeen ? findFrom(lastSeen.season, lastSeen.episode + 1) : null;
+  if (!next && done < total) next = findFrom(0, 1);
+  let all = 0;
+  for (const set of seen.values()) all += set.size;
+  return { total, done, episodesSeen: all, next, started: all > 0, finished: total > 0 && done >= total, show };
+}
+
+export function showIds() {
+  const ids = new Set();
+  for (const [id, e] of Object.entries(state.library)) if (isTv(id) && Object.values(e.eps || {}).some((v) => v.r)) ids.add(id);
+  for (const w of state.watches) if (w.kind === 'tv' || isTv(w.movieId)) ids.add(w.movieId);
+  return ids;
+}
+
+// When this show was last touched (for "Continue watching" order).
+export function lastActivity(key) {
+  let t = '';
+  for (const v of Object.values(state.library[key]?.eps || {})) if (v.r && v.at > t) t = v.at;
+  for (const w of state.watches) if (w.movieId === key) { const d = w.date + 'T23:59'; if (d > t) t = d; }
+  return t;
+}
+
+// Minutes of TV: each dated episode counts every time; undated ones once.
+export function tvMinutes() {
+  let minutes = 0;
+  const datedSeen = new Map();
+  for (const w of state.watches) {
+    if (!isTv(w.movieId)) continue;
+    const show = state.movies[w.movieId];
+    const eps = parseRanges(w.eps);
+    minutes += eps.length * runtimeFor(show, w.season);
+    const k = `${w.movieId}|${w.season}`;
+    if (!datedSeen.has(k)) datedSeen.set(k, new Set());
+    eps.forEach((x) => datedSeen.get(k).add(x));
+  }
+  for (const [key, e] of Object.entries(state.library)) {
+    if (!isTv(key)) continue;
+    const show = state.movies[key];
+    for (const [n, v] of Object.entries(e.eps || {})) {
+      const dated = datedSeen.get(`${key}|${n}`);
+      const only = parseRanges(v.r).filter((x) => !dated?.has(x)).length;
+      minutes += only * runtimeFor(show, Number(n));
+    }
+  }
+  return minutes;
+}
+
 export function counts(today = new Date()) {
   const year = String(today.getFullYear());
   const watched = watchedIds();
   let minutes = 0;
-  const countedOnce = new Set();
-  for (const w of state.watches) { minutes += state.movies[w.movieId]?.runtime || 0; countedOnce.add(w.movieId); }
-  for (const id of watched) if (!countedOnce.has(id)) minutes += state.movies[id]?.runtime || 0;
-  const rated = Object.values(state.library).filter((e) => e.rating);
+  const movieWatches = state.watches.filter((w) => !isTv(w.movieId));
+  const tvWatches = state.watches.filter((w) => isTv(w.movieId));
+  for (const w of movieWatches) minutes += state.movies[w.movieId]?.runtime || 0;
+  // "Seen it" is a viewing of its own (a dated watch after it shows as a rewatch).
+  for (const id of watched) if (state.library[id]?.seen) minutes += state.movies[id]?.runtime || 0;
+  const movieMinutes = minutes;
+  const tvMin = tvMinutes();
+  const rated = Object.entries(state.library).filter(([, e]) => e.rating);
+  let episodesSeen = 0, showsStarted = 0, showsFinished = 0;
+  for (const key of showIds()) {
+    const p = showProgress(key);
+    episodesSeen += p.episodesSeen;
+    if (p.started) showsStarted++;
+    if (p.finished) showsFinished++;
+  }
   return {
     moviesSeen: watched.size,
     diaryEntries: state.watches.length,
-    thisYear: state.watches.filter((w) => (w.date || '').startsWith(year)).length,
-    hours: Math.round(minutes / 60),
+    thisYear: movieWatches.filter((w) => (w.date || '').startsWith(year)).length,
+    episodesThisYear: tvWatches.filter((w) => (w.date || '').startsWith(year)).reduce((n, w) => n + rangeSize(w.eps), 0),
+    episodesSeen,
+    showsStarted,
+    showsFinished,
+    hours: Math.round((movieMinutes + tvMin) / 60),
+    movieHours: Math.round(movieMinutes / 60),
+    tvHours: Math.round(tvMin / 60),
     watchlist: watchlistIds().length,
     rated: rated.length,
     year,
@@ -234,15 +490,30 @@ export function counts(today = new Date()) {
 const stamp = (w) => w.updatedAt || w.createdAt || '';
 const later = (a, b) => ((a || '') >= (b || '') ? a : b);
 
+// A show's seen episodes merge season by season, so marking season 1 on the
+// phone and season 2 on the laptop keeps both.
+function mergeEntry(x, y) {
+  if (!y) return x;
+  if (!x) return y;
+  const win = (x.updatedAt || '') >= (y.updatedAt || '') ? x : y;
+  if (!x.eps && !y.eps) return win;
+  const eps = {};
+  for (const n of new Set([...Object.keys(x.eps || {}), ...Object.keys(y.eps || {})])) {
+    const p = x.eps?.[n], q = y.eps?.[n];
+    eps[n] = !q ? p : !p ? q : (p.at || '') >= (q.at || '') ? p : q;
+  }
+  return { ...win, kind: 'tv', eps };
+}
+
 export function merge(a, b) {
-  const out = emptyState();
+  // Fields this version doesn't know about are carried along, not dropped.
+  const out = { ...b, ...a, ...emptyState() };
   for (const id of new Set([...Object.keys(a.movies || {}), ...Object.keys(b.movies || {})])) {
     const x = a.movies?.[id], y = b.movies?.[id];
     out.movies[id] = !y ? x : !x ? y : (x.fetchedAt || '') >= (y.fetchedAt || '') ? x : y;
   }
   for (const id of new Set([...Object.keys(a.library || {}), ...Object.keys(b.library || {})])) {
-    const x = a.library?.[id], y = b.library?.[id];
-    out.library[id] = !y ? x : !x ? y : (x.updatedAt || '') >= (y.updatedAt || '') ? x : y;
+    out.library[id] = mergeEntry(a.library?.[id], b.library?.[id]);
   }
   for (const src of [a.deletedWatches || {}, b.deletedWatches || {}]) {
     for (const [id, t] of Object.entries(src)) out.deletedWatches[id] = later(out.deletedWatches[id], t);

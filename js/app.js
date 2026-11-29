@@ -1,6 +1,7 @@
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as sync from './sync.js';
+import * as stats from './stats.js';
 
 const app = document.getElementById('app');
 const modal = document.getElementById('modal');
@@ -20,6 +21,16 @@ const fmtDate = (s) => parseDate(s).toLocaleDateString(undefined, { day: 'numeri
 const fmtMonth = (s) => parseDate(s + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const fmtRuntime = (m) => (m ? `${Math.floor(m / 60)}h ${m % 60}m` : '');
 const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+const fmtHours = (min) => { const h = min / 60; return h >= 10 ? Math.round(h).toLocaleString() : h >= 1 ? h.toFixed(1).replace(/\.0$/, '') : Math.round(min) + 'm'; };
+const epLabel = (season, eps) => {
+  const list = db.parseRanges(eps);
+  const one = list.length === 1;
+  const span = one ? `E${list[0]}` : db.toRanges(list).includes(',') ? `${list.length} episodes` : `E${list[0]}–${list[list.length - 1]}`;
+  return season === 0 ? `Special ${span.replace('E', '')}` : `S${season} ${span}`;
+};
+const linkFor = (key) => (db.isTv(key) ? `#/show/${db.tmdbIdOf(key)}` : `#/movie/${key}`);
+const langTag = (code) => (code && code !== 'en' ? `<span class="tag">${esc(stats.languageName(code))}</span>` : '');
+const altTitle = (m) => (m.originalTitle && m.originalTitle !== m.title ? `<span class="alt-title">${esc(m.originalTitle)}</span>` : '');
 
 function poster(path, title, size = 'w185', cls = 'poster') {
   const src = tmdb.img(path, size);
@@ -94,10 +105,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === (name === 'movie' ? '' : name)));
+  const navName = { films: 'library', watchlist: 'library', review: 'stats', movie: '', show: '' }[name] ?? name;
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   window.scrollTo(0, 0);
-  const views = { home, search, movie, diary, watchlist, films, settings };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings };
   const view = views[name] || home;
   current = { name, refresh: null };
   view(current, parts[1], params);
@@ -110,12 +122,43 @@ window.addEventListener('hashchange', route);
 
 function statTiles() {
   const c = db.counts();
-  return `<section class="tiles" aria-label="Your numbers">
-    <a class="tile" href="#/films"><b>${c.moviesSeen.toLocaleString()}</b><span>movies seen</span></a>
-    <a class="tile" href="#/diary"><b>${c.thisYear.toLocaleString()}</b><span>watched in ${c.year}</span></a>
-    <div class="tile"><b>${c.hours.toLocaleString()}</b><span>hours of film</span></div>
-    <a class="tile" href="#/watchlist"><b>${c.watchlist.toLocaleString()}</b><span>on watchlist</span></a>
+  return `<section class="tiles six" aria-label="Your numbers">
+    <a class="tile" href="#/library/films"><b>${c.moviesSeen.toLocaleString()}</b><span>movies seen</span></a>
+    <a class="tile" href="#/library/shows"><b>${c.episodesSeen.toLocaleString()}</b><span>episodes seen</span></a>
+    <a class="tile" href="#/stats"><b>${c.hours.toLocaleString()}</b><span>hours watched</span></a>
+    <a class="tile" href="#/stats?p=${c.year}"><b>${c.thisYear.toLocaleString()}</b><span>films in ${c.year}</span></a>
+    <a class="tile" href="#/stats?p=${c.year}"><b>${c.episodesThisYear.toLocaleString()}</b><span>episodes in ${c.year}</span></a>
+    <a class="tile" href="#/library/watchlist"><b>${c.watchlist.toLocaleString()}</b><span>on watchlist</span></a>
   </section>`;
+}
+
+// Shows started but not finished, most recently watched first.
+function continueWatching() {
+  return [...db.showIds()]
+    .map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }))
+    .filter((x) => x.p.started && x.p.next && x.p.show)
+    .sort((a, b) => b.t.localeCompare(a.t));
+}
+
+// Log the next episode as watched today. Used on Home, in the Library and on the show page.
+function logNextEpisode(key) {
+  const p = db.showProgress(key);
+  if (!p.next) return;
+  const w = db.addEpisodeWatch({ showId: key, season: p.next.season, episodes: [p.next.episode], date: todayStr() });
+  const c = db.counts();
+  const after = db.showProgress(key);
+  toast(`${p.show.title} ${epLabel(p.next.season, String(p.next.episode))} logged · ${after.finished ? 'show finished! ' : ''}${plural(c.episodesSeen, 'episode')}`, () => db.deleteWatch(w.id));
+}
+
+function continueCard({ key, p }) {
+  const m = p.show;
+  return `<div class="mini cw">
+    <a href="${linkFor(key)}">${poster(m.posterPath, m.title)}</a>
+    <span class="mini-meta"><span class="cw-next">${epLabel(p.next.season, String(p.next.episode))} next</span>
+      <span class="bar" aria-label="${p.done} of ${p.total} episodes"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 0}%"></i></span>
+      <span class="muted">${p.done}/${p.total}</span></span>
+    <button type="button" class="chip plus" data-next="${key}" aria-label="Watched ${esc(m.title)} ${epLabel(p.next.season, String(p.next.episode))} today">+1 episode</button>
+  </div>`;
 }
 
 function home(view) {
@@ -123,34 +166,41 @@ function home(view) {
     const s = db.getState();
     const recent = [...s.watches].sort(db.byDateDesc).slice(0, 8);
     const wl = db.watchlistIds().slice(0, 12);
-    const empty = db.watchedIds().size === 0 && wl.length === 0;
+    const cw = continueWatching();
+    const empty = db.watchedIds().size === 0 && wl.length === 0 && db.showIds().size === 0;
     app.innerHTML = `
       ${sync.isOn() ? '' : `<div class="banner">Your log is only saved on this device right now. <a href="#/settings">Turn on sync</a> so it's safe and follows you to any phone or computer.</div>`}
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
       <form class="searchbar" id="homeSearch" role="search">
-        <input type="search" name="q" placeholder="Search for a movie" aria-label="Search for a movie" autocomplete="off">
+        <input type="search" name="q" placeholder="Search movies and shows" aria-label="Search movies and shows" autocomplete="off">
       </form>
       ${statTiles()}
+      ${cw.length ? `<section>
+        <div class="section-head"><h2>Continue watching</h2><a href="#/library/shows">Shows</a></div>
+        <div class="row-scroll">${cw.slice(0, 12).map(continueCard).join('')}</div>
+      </section>` : ''}
       ${empty ? `<section class="empty-hero">
         <h2>Start your log</h2>
-        <p>Search for movies you've already seen and tap <b>Seen</b> to count them. No date needed.</p>
-        <p>Just watched something? Open it and tap <b>Log a watch</b> to put it in your diary.</p>
+        <p>Search for movies and shows you've already seen and tap <b>Seen</b> to count them. No date needed.</p>
+        <p>Just watched something? Open it and tap <b>Log a watch</b> (or <b>+1 episode</b> for a show) to put it in your diary.</p>
       </section>` : ''}
       ${recent.length ? `<section>
         <div class="section-head"><h2>Recently watched</h2><a href="#/diary">Diary</a></div>
         <div class="row-scroll">${recent.map((w) => {
           const m = s.movies[w.movieId] || { title: 'Unknown' };
-          return `<a class="mini" href="#/movie/${w.movieId}">${poster(m.posterPath, m.title)}
-            <span class="mini-meta">${w.rating ? stars(w.rating, { size: 'sm' }) : '<span class="muted">No rating</span>'}<span class="muted">${fmtDate(w.date)}</span></span></a>`;
+          const tv = db.isTv(w.movieId);
+          return `<a class="mini" href="${linkFor(w.movieId)}">${poster(m.posterPath, m.title)}
+            <span class="mini-meta">${tv ? `<span>${epLabel(w.season, w.eps)}</span>` : w.rating ? stars(w.rating, { size: 'sm' }) : '<span class="muted">No rating</span>'}<span class="muted">${fmtDate(w.date)}</span></span></a>`;
         }).join('')}</div>
       </section>` : ''}
       ${wl.length ? `<section>
         <div class="section-head"><h2>Up next</h2><a href="#/watchlist">Watchlist</a></div>
         <div class="row-scroll">${wl.map((id) => {
           const m = s.movies[id] || { title: 'Unknown' };
-          return `<a class="mini" href="#/movie/${id}">${poster(m.posterPath, m.title)}</a>`;
+          return `<a class="mini" href="${linkFor(id)}">${poster(m.posterPath, m.title)}</a>`;
         }).join('')}</div>
       </section>` : ''}`;
+    app.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => logNextEpisode(b.dataset.next)));
     app.querySelector('#homeSearch').addEventListener('submit', (e) => {
       e.preventDefault();
       const q = new FormData(e.target).get('q').trim();
@@ -163,34 +213,60 @@ function home(view) {
 
 // ---- Search ----------------------------------------------------------------
 
+const KINDS = { all: 'All', movie: 'Movies', tv: 'Shows' };
+
+// Make sure we have a stored copy of a show before logging it.
+async function ensureShow(id) {
+  const key = db.showKey(id);
+  if (db.getShow(key)) return db.getShow(key);
+  const snap = await tmdb.showDetails(id);
+  db.saveShow(snap);
+  return snap;
+}
+
 function search(view, _, params) {
   let q = params.get('q') || '';
+  let kind = params.get('kind') || 'all';
   let results = [];
   let seq = 0;
   app.innerHTML = `
     <form class="searchbar" id="searchForm" role="search">
-      <input type="search" name="q" placeholder="Search for a movie" aria-label="Search for a movie" autocomplete="off" value="${esc(q)}">
+      <input type="search" name="q" placeholder="Search movies and shows" aria-label="Search movies and shows" autocomplete="off" value="${esc(q)}">
     </form>
+    <div class="filter-row" role="group" aria-label="Show">${Object.entries(KINDS).map(([k, v]) => `<button type="button" class="chip ${k === kind ? 'sel' : ''}" data-kind="${k}" aria-pressed="${k === kind}">${v}</button>`).join('')}</div>
     <div id="results"></div>`;
   const input = app.querySelector('input');
   const box = app.querySelector('#results');
   if (!q) input.focus();
+  const setUrl = () => history.replaceState(null, '', `#/search?${new URLSearchParams({ ...(q ? { q } : {}), ...(kind !== 'all' ? { kind } : {}) })}`);
+
+  const showChip = (r) => {
+    const key = db.showKey(r.id);
+    const p = db.getShow(key) ? db.showProgress(key) : null;
+    if (p?.finished) return `<button type="button" class="chip on" data-act="seen" data-kind="tv" data-id="${r.id}" aria-pressed="true">✓ Seen</button>`;
+    if (p?.started) return `<a class="chip on" href="#/show/${r.id}">▶ ${p.done}/${p.total}</a>`;
+    return `<button type="button" class="chip" data-act="seen" data-kind="tv" data-id="${r.id}" aria-pressed="false">Seen all</button>`;
+  };
 
   const renderResults = () => {
-    if (!q) { box.innerHTML = tmdb.hasKey() ? '<p class="muted center">Type a title to search.</p>' : keyMissingBanner(); return; }
-    if (!results.length) { box.innerHTML = `<p class="muted center">No movies found for “${esc(q)}”.</p>`; return; }
-    box.innerHTML = `<ul class="results">${results.map((m) => {
-      const watched = db.isWatched(m.id);
-      const onWl = db.getEntry(m.id)?.watchlist;
+    if (!q) { box.innerHTML = tmdb.hasKey() ? '<p class="muted center">Type a title to search. Original and alternative titles work too, like 葬送のフリーレン or Sousou no Frieren.</p>' : keyMissingBanner(); return; }
+    const shown = results.filter((r) => kind === 'all' || r.kind === kind);
+    if (!shown.length) { box.innerHTML = `<p class="muted center">No ${kind === 'tv' ? 'shows' : kind === 'movie' ? 'movies' : 'movies or shows'} found for “${esc(q)}”.</p>`; return; }
+    box.innerHTML = `<ul class="results">${shown.map((m) => {
+      const tv = m.kind === 'tv';
+      const key = tv ? db.showKey(m.id) : String(m.id);
+      const watched = !tv && db.isWatched(m.id);
+      const onWl = db.getEntry(key)?.watchlist;
       return `<li class="result">
-        <a class="result-main" href="#/movie/${m.id}">
+        <a class="result-main" href="${tv ? `#/show/${m.id}` : `#/movie/${m.id}`}">
           ${poster(m.posterPath, m.title, 'w154', 'poster thumb')}
-          <span class="result-text"><b>${esc(m.title)}</b> <span class="muted">${esc(m.year)}</span>
+          <span class="result-text"><b>${esc(m.title)}</b> <span class="muted">${esc(m.year)}</span> ${tv ? '<span class="tag tv">TV</span>' : ''} ${langTag(m.originalLanguage)}
+          ${altTitle(m)}
           <span class="overview">${esc(m.overview)}</span></span>
         </a>
         <span class="result-actions">
-          <button type="button" class="chip ${watched ? 'on' : ''}" data-act="seen" data-id="${m.id}" aria-pressed="${watched}">${watched ? '✓ Seen' : 'Seen'}</button>
-          <button type="button" class="chip ${onWl ? 'on' : ''}" data-act="wl" data-id="${m.id}" aria-pressed="${!!onWl}">${onWl ? '✓ Watchlist' : '+ Watchlist'}</button>
+          ${tv ? showChip(m) : `<button type="button" class="chip ${watched ? 'on' : ''}" data-act="seen" data-kind="movie" data-id="${m.id}" aria-pressed="${watched}">${watched ? '✓ Seen' : 'Seen'}</button>`}
+          <button type="button" class="chip ${onWl ? 'on' : ''}" data-act="wl" data-kind="${m.kind}" data-id="${m.id}" aria-pressed="${!!onWl}">${onWl ? '✓ Watchlist' : '+ Watchlist'}</button>
         </span>
       </li>`;
     }).join('')}</ul>`;
@@ -201,7 +277,7 @@ function search(view, _, params) {
     if (!q) { results = []; renderResults(); return; }
     box.innerHTML = '<p class="muted center">Searching…</p>';
     try {
-      const r = await tmdb.search(q);
+      const r = kind === 'tv' ? { results: await tmdb.searchShows(q) } : await tmdb.searchAll(q);
       if (mine !== seq) return;
       results = r.results;
       renderResults();
@@ -213,37 +289,58 @@ function search(view, _, params) {
   let t;
   input.addEventListener('input', () => {
     clearTimeout(t);
-    t = setTimeout(() => {
-      q = input.value.trim();
-      history.replaceState(null, '', q ? `#/search?q=${encodeURIComponent(q)}` : '#/search');
-      run();
-    }, 300);
+    t = setTimeout(() => { q = input.value.trim(); setUrl(); run(); }, 300);
   });
   app.querySelector('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); input.blur(); q = input.value.trim(); run(); });
+  app.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => {
+    const was = kind;
+    kind = b.dataset.kind;
+    app.querySelectorAll('.filter-row .chip').forEach((c) => { c.classList.toggle('sel', c.dataset.kind === kind); c.setAttribute('aria-pressed', c.dataset.kind === kind); });
+    setUrl();
+    // "Shows" asks TMDB for TV only, so long anime lists aren't crowded out by movies.
+    if (kind === 'tv' || was === 'tv') run(); else renderResults();
+  }));
 
   box.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-act]');
+    const b = e.target.closest('button[data-act]');
     if (!b) return;
     const id = b.dataset.id;
-    const m = results.find((r) => String(r.id) === id);
+    const tv = b.dataset.kind === 'tv';
+    const m = results.find((r) => String(r.id) === id && r.kind === b.dataset.kind);
     b.disabled = true;
     try {
-      await ensureSnapshot(id);
-      if (b.dataset.act === 'seen') {
-        if (db.watchesFor(id).length) { toast(`${m.title} is already in your diary`); }
-        else {
-          const was = !!db.getEntry(id)?.seen;
-          const prevWl = !!db.getEntry(id)?.watchlist;
-          db.setSeen(id, !was);
-          if (!was) toast(`${m.title} counted as seen · ${plural(db.counts().moviesSeen, 'movie')}`, () => { db.setSeen(id, false); if (prevWl) db.setWatchlist(id, true); });
+      if (tv) {
+        await ensureShow(id);
+        const key = db.showKey(id);
+        if (b.dataset.act === 'seen') {
+          if (db.showProgress(key).finished) { location.hash = `#/show/${id}`; return; }
+          const before = { ...(db.getEntry(key)?.eps || {}) };
+          const prevWl = !!db.getEntry(key)?.watchlist;
+          const added = db.markAllAired(key);
+          toast(`${m.title}: ${plural(added, 'episode')} counted · ${plural(db.counts().episodesSeen, 'episode')} total`, () => db.restoreEps(key, before, prevWl));
+        } else {
+          const on = !db.getEntry(key)?.watchlist;
+          db.setWatchlist(key, on);
+          if (on) toast(`Added ${m.title} to your watchlist`);
         }
       } else {
-        const on = !db.getEntry(id)?.watchlist;
-        db.setWatchlist(id, on);
-        if (on) toast(`Added ${m.title} to your watchlist`);
+        await ensureSnapshot(id);
+        if (b.dataset.act === 'seen') {
+          if (db.watchesFor(id).length) { toast(`${m.title} is already in your diary`); }
+          else {
+            const was = !!db.getEntry(id)?.seen;
+            const prevWl = !!db.getEntry(id)?.watchlist;
+            db.setSeen(id, !was);
+            if (!was) toast(`${m.title} counted as seen · ${plural(db.counts().moviesSeen, 'movie')}`, () => { db.setSeen(id, false); if (prevWl) db.setWatchlist(id, true); });
+          }
+        } else {
+          const on = !db.getEntry(id)?.watchlist;
+          db.setWatchlist(id, on);
+          if (on) toast(`Added ${m.title} to your watchlist`);
+        }
       }
     } catch (err) {
-      toast("Couldn't reach TMDB to save that movie");
+      toast(`Couldn't reach TMDB to save that ${tv ? 'show' : 'movie'}`);
     }
     b.disabled = false;
   });
@@ -265,6 +362,7 @@ function movie(view, id) {
           ${poster(m.posterPath, m.title, 'w342', 'poster big')}
           <div class="hero-text">
             <h1>${esc(m.title)} <span class="year">${esc(m.year)}</span></h1>
+            ${altTitle(m)}
             ${m.directors?.length ? `<p class="by">Directed by ${m.directors.map((d) => esc(d.name)).join(', ')}</p>` : ''}
             <p class="facts">${[fmtRuntime(m.runtime), ...(m.genres || [])].filter(Boolean).map(esc).join(' · ')}</p>
           </div>
@@ -407,23 +505,365 @@ function openLog(m, existing = null) {
   modal.showModal();
 }
 
+// ---- Show --------------------------------------------------------------------
+
+const tapModeKey = 'tapMode';
+const getTapMode = () => { try { return localStorage.getItem(tapModeKey) || 'one'; } catch { return 'one'; } };
+const setTapMode = (v) => { try { localStorage.setItem(tapModeKey, v); } catch {} };
+
+function show(view, id, params) {
+  const key = db.showKey(id);
+  let m = db.getShow(key);
+  let seasonN = params?.has('s') ? Number(params.get('s')) : null;
+  const seasonData = {}; // n -> details from TMDB (episode names, air dates)
+  let tapMode = getTapMode();
+
+  const pickSeason = () => {
+    if (seasonN != null && m?.seasons?.some((x) => x.n === seasonN)) return seasonN;
+    const p = db.showProgress(key, m);
+    return p.next?.season ?? (m?.seasons?.find((x) => x.n > 0)?.n ?? m?.seasons?.[0]?.n ?? 1);
+  };
+
+  const shell = () => {
+    if (!m) { app.innerHTML = '<p class="muted center">Loading…</p>'; return; }
+    const backdrop = tmdb.img(m.backdropPath, 'w1280');
+    const years = m.year ? `${m.year}${m.endYear && m.endYear !== m.year ? `–${m.endYear}` : m.endYear ? '' : '–'}` : '';
+    app.innerHTML = `
+      <article class="movie show">
+        <div class="hero" ${backdrop ? `style="--backdrop:url('${backdrop}')"` : ''}>
+          ${poster(m.posterPath, m.title, 'w342', 'poster big')}
+          <div class="hero-text">
+            <h1>${esc(m.title)} <span class="year">${esc(years)}</span></h1>
+            ${altTitle(m)}
+            ${m.creators?.length ? `<p class="by">Created by ${m.creators.map((d) => esc(d.name)).join(', ')}</p>` : ''}
+            <p class="facts">${[plural(m.numberOfSeasons || (m.seasons || []).filter((x) => x.n > 0).length, 'season'), m.numberOfEpisodes ? plural(m.numberOfEpisodes, 'episode') : '', m.episodeRuntime ? `~${m.episodeRuntime}m` : '', ...(m.genres || [])].filter(Boolean).map(esc).join(' · ')}</p>
+            <p class="facts">${[...(m.networks || []), m.status && m.status !== 'Returning Series' ? m.status : m.nextAir?.date ? `Next episode ${fmtDate(m.nextAir.date)}` : ''].filter(Boolean).map(esc).join(' · ')} ${langTag(m.originalLanguage)}</p>
+          </div>
+        </div>
+        <section class="panel" id="status"></section>
+        <section class="panel" id="seasons"></section>
+        <section class="panel" id="history"></section>
+        ${m.overview ? `<p class="overview-full">${esc(m.overview)}</p>` : ''}
+        ${m.cast?.length ? `<section><h2>Cast</h2><ul class="cast">${m.cast.slice(0, 10).map((c) => `<li><b>${esc(c.name)}</b><span class="muted">${esc(c.character)}</span></li>`).join('')}</ul></section>` : ''}
+        <p class="muted small">Show data from TMDB.${m.imdbId ? ` <a href="https://www.imdb.com/title/${esc(m.imdbId)}/" target="_blank" rel="noopener">IMDb</a>` : ''}</p>
+      </article>`;
+    renderAll();
+  };
+
+  const keep = () => { if (m && m.fetchedAt && !db.getShow(key)) db.saveShow(m); };
+
+  const renderStatus = () => {
+    const box = app.querySelector('#status');
+    if (!box) return;
+    const e = db.getEntry(key) || {};
+    const p = db.showProgress(key, m);
+    const nextName = p.next && seasonData[p.next.season]?.episodes.find((x) => x.n === p.next.episode)?.name;
+    const pct = p.total ? Math.round((100 * p.done) / p.total) : 0;
+    box.innerHTML = `
+      <div class="rating-row">
+        <span class="label">${p.started ? 'Your rating' : 'Rate it'}</span>
+        ${stars(e.rating, { interactive: true, size: 'lg' })}
+        <span class="rating-num">${e.rating ? e.rating.toFixed(1) : ''}</span>
+      </div>
+      <div class="progress">
+        <div class="progress-top"><b>${p.started ? `${p.done.toLocaleString()} of ${plural(p.total, 'episode')}` : 'Not started'}</b><span class="muted">${p.started ? `${pct}%` : p.total ? plural(p.total, 'episode') + ' aired' : ''}</span></div>
+        <span class="bar big"><i style="width:${pct}%"></i></span>
+        <p class="muted small">${p.finished ? (m.nextAir ? `All caught up. Next episode ${m.nextAir.date ? fmtDate(m.nextAir.date) : 'announced'}.` : 'All caught up.') : p.next ? `Up next: ${epLabel(p.next.season, String(p.next.episode))}${nextName ? ` · ${esc(nextName)}` : ''}` : ''}</p>
+      </div>
+      <div class="actions">
+        ${p.next ? `<button type="button" class="btn primary" id="nextBtn">Watched ${epLabel(p.next.season, String(p.next.episode))}</button>` : ''}
+        <button type="button" class="btn ${p.next ? '' : 'primary'}" id="logEpsBtn">Log episodes…</button>
+        <button type="button" class="btn ${p.finished ? 'on' : ''}" id="allBtn" aria-pressed="${p.finished}">${p.finished ? '✓ Seen it all' : 'Seen it all'}</button>
+        <button type="button" class="btn ${e.watchlist ? 'on' : ''}" id="wlBtn" aria-pressed="${!!e.watchlist}">${e.watchlist ? '✓ Watchlist' : '+ Watchlist'}</button>
+      </div>
+      <p class="muted small">${p.next ? `“Watched” puts the next episode in your diary for today. ` : ''}“Seen it all” counts every aired episode without a date.</p>`;
+    bindStars(box, () => db.getEntry(key)?.rating ?? null, (r) => { keep(); db.setRating(key, r); });
+    const nb = box.querySelector('#nextBtn');
+    if (nb) nb.onclick = () => { keep(); logNextEpisode(key); };
+    box.querySelector('#logEpsBtn').onclick = () => { keep(); openEpisodeLog(m, { season: pickSeason(), seasonData }); };
+    box.querySelector('#allBtn').onclick = () => {
+      keep();
+      const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
+      const prevWl = !!e.watchlist;
+      if (p.finished) {
+        if (!confirm(`Unmark the episodes of ${m.title} you counted without a date? Dated diary entries stay.`)) return;
+        db.restoreEps(key, {});
+        toast('Undated episodes cleared', () => db.restoreEps(key, before, prevWl));
+        return;
+      }
+      const added = db.markAllAired(key);
+      toast(`${plural(added, 'episode')} counted · ${plural(db.counts().episodesSeen, 'episode')} total`, () => db.restoreEps(key, before, prevWl));
+    };
+    box.querySelector('#wlBtn').onclick = () => { keep(); db.setWatchlist(key, !e.watchlist); if (!e.watchlist) toast('Added to your watchlist'); };
+  };
+
+  const renderSeasons = () => {
+    const box = app.querySelector('#seasons');
+    if (!box) return;
+    const seasons = [...(m.seasons || [])].filter((x) => x.episodes > 0 || x.n > 0).sort((a, b) => (a.n === 0) - (b.n === 0) || a.n - b.n);
+    if (!seasons.length) { box.hidden = true; return; }
+    const n = pickSeason();
+    const seen = db.seenEpisodes(key);
+    const undated = db.undatedEps(key);
+    const dated = new Map();
+    for (const w of db.watchesFor(key)) if (Number(w.season) === n) for (const x of db.parseRanges(w.eps)) if (!dated.has(x)) dated.set(x, w);
+    const sd = seasonData[n];
+    const meta = seasons.find((x) => x.n === n);
+    const today = todayStr();
+    const aired = db.airedCount(m, n);
+    const eps = sd ? sd.episodes : Array.from({ length: meta?.episodes || 0 }, (_, i) => ({ n: i + 1, name: '', airDate: null }));
+    const isAired = (ep) => (sd ? !ep.airDate || ep.airDate <= today : ep.n <= aired);
+    const set = seen.get(n) || new Set();
+    const airedEps = eps.filter(isAired);
+    const seenHere = airedEps.filter((ep) => set.has(ep.n)).length;
+    const grid = eps.length > 30;
+    box.innerHTML = `
+      <div class="season-tabs" role="tablist">${seasons.map((x) => {
+        const a = db.airedCount(m, x.n);
+        const have = [...(seen.get(x.n) || [])].filter((k) => k <= (a || x.episodes)).length;
+        const done = a > 0 && have >= a;
+        return `<button type="button" role="tab" class="chip ${x.n === n ? 'sel' : ''} ${done ? 'on' : ''}" data-season="${x.n}" aria-selected="${x.n === n}">${x.n === 0 ? 'Specials' : `S${x.n}`}${done ? ' ✓' : have ? ` ${have}/${a}` : ''}</button>`;
+      }).join('')}</div>
+      <div class="season-head">
+        <div><h2>${esc(meta?.name || `Season ${n}`)}</h2><p class="muted small">${[meta?.airDate?.slice(0, 4), `${seenHere} of ${plural(airedEps.length, 'episode')} seen`, db.runtimeFor(m, n) ? `~${db.runtimeFor(m, n)}m each` : ''].filter(Boolean).join(' · ')}</p></div>
+        <div class="row">
+          <button type="button" class="chip ${seenHere && seenHere >= airedEps.length ? 'on' : ''}" id="seasonAll">${seenHere && seenHere >= airedEps.length ? '✓ Season seen' : 'Mark season seen'}</button>
+        </div>
+      </div>
+      <div class="tap-mode small" role="group" aria-label="Tapping an episode">
+        <span class="muted">Tap marks</span>
+        <button type="button" class="chip ${tapMode === 'one' ? 'sel' : ''}" data-mode="one">that episode</button>
+        <button type="button" class="chip ${tapMode === 'upto' ? 'sel' : ''}" data-mode="upto">everything up to it</button>
+      </div>
+      <ol class="episodes ${grid ? 'grid-eps' : ''}">${eps.map((ep) => {
+        const has = set.has(ep.n);
+        const w = dated.get(ep.n);
+        const ok = isAired(ep);
+        const label = `Episode ${ep.n}${ep.name ? `: ${ep.name}` : ''}${has ? ', seen' : ''}${w ? ` on ${fmtDate(w.date)}` : ''}${ok ? '' : ', not aired yet'}`;
+        return `<li><button type="button" class="ep ${has ? 'seen' : ''} ${w ? 'dated' : ''}" data-ep="${ep.n}" ${ok ? '' : 'disabled'} aria-pressed="${has}" title="${esc(label)}" aria-label="${esc(label)}">
+          <span class="ep-n">${ep.n}</span>${grid ? '' : `<span class="ep-name">${esc(ep.name || `Episode ${ep.n}`)}</span><span class="ep-date muted small">${w ? fmtDate(w.date) : ep.airDate && !ok ? `Airs ${fmtDate(ep.airDate)}` : ''}</span><span class="ep-check" aria-hidden="true">${has ? '✓' : ''}</span>`}
+        </button></li>`;
+      }).join('')}</ol>
+      ${!sd ? '<p class="muted small" id="epLoading">Loading episode names…</p>' : ''}`;
+    box.querySelectorAll('[data-season]').forEach((b) => (b.onclick = () => {
+      seasonN = Number(b.dataset.season);
+      history.replaceState(null, '', `#/show/${db.tmdbIdOf(key)}?s=${seasonN}`);
+      renderSeasons();
+      loadSeason(seasonN);
+    }));
+    box.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => { tapMode = b.dataset.mode; setTapMode(tapMode); renderSeasons(); }));
+    box.querySelector('#seasonAll').onclick = () => {
+      keep();
+      const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
+      if (seenHere && seenHere >= airedEps.length) {
+        const own = undated[n] || [];
+        if (!own.length) { toast('These episodes are in your diary. Edit them there to change them.'); return; }
+        db.setEpisodesSeen(key, n, own, false);
+        toast(`Season unmarked${dated.size ? ' (diary entries kept)' : ''}`, () => db.restoreEps(key, before));
+        return;
+      }
+      db.setEpisodesSeen(key, n, airedEps.map((x) => x.n), true);
+      toast(`${meta?.name || `Season ${n}`} counted · ${plural(db.counts().episodesSeen, 'episode')}`, () => db.restoreEps(key, before));
+    };
+    box.querySelector('.episodes').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-ep]');
+      if (!b || b.disabled) return;
+      keep();
+      const k = Number(b.dataset.ep);
+      const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
+      if (tapMode === 'upto') {
+        const upTo = airedEps.filter((x) => x.n <= k).map((x) => x.n);
+        const after = (undated[n] || []).filter((x) => x > k);
+        if (set.has(k) && after.length) db.setEpisodesSeen(key, n, after, false);
+        db.setEpisodesSeen(key, n, upTo, true);
+        toast(`Seen up to ${epLabel(n, String(k))} · ${plural(db.counts().episodesSeen, 'episode')}`, () => db.restoreEps(key, before));
+        return;
+      }
+      if (set.has(k)) {
+        if (!(undated[n] || []).includes(k)) { const w = dated.get(k); toast(`That one is in your diary${w ? ` on ${fmtDate(w.date)}` : ''}. Edit it below.`); return; }
+        db.setEpisodesSeen(key, n, [k], false);
+      } else {
+        db.setEpisodesSeen(key, n, [k], true);
+      }
+    });
+  };
+
+  const renderHistory = () => {
+    const hist = app.querySelector('#history');
+    if (!hist) return;
+    const ws = db.watchesFor(key);
+    hist.hidden = !ws.length;
+    hist.innerHTML = ws.length ? `<h2>Your diary <span class="count">${plural(ws.reduce((t, w) => t + db.rangeSize(w.eps), 0), 'episode')}</span></h2><ul class="watch-list">${ws.slice(0, 50).map((w) => `
+      <li><button type="button" class="watch-row" data-watch="${w.id}">
+        <span class="date">${fmtDate(w.date)}</span>
+        <span>${epLabel(w.season, w.eps)}</span>
+        ${w.rating ? stars(w.rating, { size: 'sm' }) : ''}
+        ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
+      </button></li>`).join('')}</ul>${ws.length > 50 ? `<p class="muted small">Showing the latest 50. The rest are in your <a href="#/diary">diary</a>.</p>` : ''}` : '';
+    hist.querySelectorAll('[data-watch]').forEach((b) => (b.onclick = () => openEpisodeLog(m, { seasonData, existing: db.getState().watches.find((w) => w.id === b.dataset.watch) })));
+  };
+
+  const renderAll = () => { renderStatus(); renderSeasons(); renderHistory(); };
+
+  const loadSeason = (n) => {
+    if (seasonData[n]) return;
+    tmdb.season(key, n).then((sd) => {
+      seasonData[n] = sd;
+      if (sd.runtime) db.noteSeasonRuntime(key, n, sd.runtime);
+      if (current === view) { renderSeasons(); renderStatus(); }
+    }).catch(() => { const l = app.querySelector('#epLoading'); if (l) l.textContent = "Couldn't load episode names. You can still tick episodes by number."; });
+  };
+
+  view.refresh = () => { if (m) { m = db.getShow(key) || m; renderAll(); } };
+  shell();
+  if (m) loadSeason(pickSeason());
+  tmdb.showDetails(key).then((snap) => {
+    if (current !== view) return;
+    m = snap;
+    const stored = db.getShow(key);
+    // Refresh the stored copy weekly for shows still airing, monthly otherwise.
+    const age = Date.now() - Date.parse(stored?.fetchedAt || 0);
+    if (db.getEntry(key) && (!stored || age > (snap.nextAir || snap.status === 'Returning Series' ? 7 : 30) * 864e5 || stored.lastAired?.episode !== snap.lastAired?.episode || stored.lastAired?.season !== snap.lastAired?.season)) db.saveShow(snap);
+    shell();
+    loadSeason(pickSeason());
+  }).catch((e) => {
+    if (current !== view) return;
+    if (!m) app.innerHTML = errorText(e);
+  });
+}
+
+// Log episodes with a date (diary) or without one (seen sometime), or edit a dated entry.
+function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } = {}) {
+  const key = db.showKey(m.id);
+  const seasons = [...(m.seasons || [])].filter((x) => x.episodes > 0).sort((a, b) => (a.n === 0) - (b.n === 0) || a.n - b.n);
+  const p = db.showProgress(key, m);
+  let n = existing ? Number(existing.season) : season ?? p.next?.season ?? seasons[0]?.n ?? 1;
+  const nextIn = (sn) => {
+    const set = db.seenEpisodes(key).get(sn) || new Set();
+    const a = db.airedCount(m, sn) || seasons.find((x) => x.n === sn)?.episodes || 1;
+    for (let i = 1; i <= a; i++) if (!set.has(i)) return i;
+    return 1;
+  };
+  const exEps = existing ? db.parseRanges(existing.eps) : null;
+  const contiguous = exEps && exEps.length && exEps[exEps.length - 1] - exEps[0] + 1 === exEps.length;
+  let from = existing ? exEps[0] : nextIn(n);
+  let to = existing ? exEps[exEps.length - 1] : from;
+  let rating = existing ? existing.rating : null;
+  const maxFor = (sn) => seasons.find((x) => x.n === sn)?.episodes || 9999;
+  modal.innerHTML = `
+    <form method="dialog" class="log-form">
+      <header><h2>${existing ? 'Edit diary entry' : 'Log episodes'}</h2><p class="muted">${esc(m.title)}</p></header>
+      <div class="ep-pick">
+        <label>Season <select name="season">${seasons.map((x) => `<option value="${x.n}" ${x.n === n ? 'selected' : ''}>${x.n === 0 ? 'Specials' : `Season ${x.n}`}</option>`).join('')}</select></label>
+        <label>From episode <input type="number" name="from" min="1" max="${maxFor(n)}" value="${from}" inputmode="numeric" required></label>
+        <label>To episode <input type="number" name="to" min="1" max="${maxFor(n)}" value="${to}" inputmode="numeric" required></label>
+      </div>
+      ${existing && !contiguous ? `<p class="muted small">This entry holds ${esc(epLabel(existing.season, existing.eps))} (${esc(existing.eps)}). Saving keeps that list unless you change the numbers.</p>` : ''}
+      <p class="muted small" id="epSummary"></p>
+      ${existing ? '' : `<div class="field"><label class="check"><input type="checkbox" name="undated"> I don't remember when (count without a date)</label></div>`}
+      <label id="dateLabel">Date watched <input type="date" name="date" max="${todayStr()}" value="${existing ? existing.date : todayStr()}"></label>
+      <div class="field" id="rateField"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
+      <label id="noteLabel">Note <textarea name="note" rows="2" placeholder="Optional">${esc(existing?.note || '')}</textarea></label>
+      <footer>
+        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </footer>
+    </form>`;
+  const form = modal.querySelector('form');
+  const fromIn = form.elements.from, toIn = form.elements.to;
+  const summary = modal.querySelector('#epSummary');
+  const paintSummary = () => {
+    const a = Number(fromIn.value), b = Number(toIn.value);
+    if (!a || !b) { summary.textContent = ''; return; }
+    const count = Math.abs(b - a) + 1;
+    const names = seasonData[n]?.episodes;
+    const nameA = names?.find((x) => x.n === Math.min(a, b))?.name;
+    summary.textContent = `${plural(count, 'episode')}${count > 1 ? `, about ${fmtRuntime(count * db.runtimeFor(m, n)) || '?'}` : nameA ? ` · ${nameA}` : ''}`;
+  };
+  paintSummary();
+  fromIn.oninput = () => { if (Number(toIn.value) < Number(fromIn.value)) toIn.value = fromIn.value; paintSummary(); };
+  toIn.oninput = paintSummary;
+  form.elements.season.onchange = () => {
+    n = Number(form.elements.season.value);
+    fromIn.max = toIn.max = maxFor(n);
+    fromIn.value = toIn.value = nextIn(n);
+    paintSummary();
+  };
+  const undatedBox = form.elements.undated;
+  if (undatedBox) undatedBox.onchange = () => {
+    const off = undatedBox.checked;
+    for (const id of ['#dateLabel', '#rateField', '#noteLabel']) modal.querySelector(id).hidden = off;
+  };
+  const paintStars = () => {
+    const el = modal.querySelector('#logStars');
+    el.innerHTML = stars(rating, { interactive: true, size: 'lg' });
+    bindStars(el, () => rating, (r) => { rating = r; paintStars(); });
+  };
+  paintStars();
+  modal.querySelector('#clearRating').onclick = () => { rating = null; paintStars(); };
+  modal.querySelector('#cancel').onclick = () => modal.close();
+  const del = modal.querySelector('#del');
+  if (del) del.onclick = () => {
+    const copy = { ...existing };
+    db.deleteWatch(existing.id);
+    modal.close();
+    toast('Diary entry deleted', () => db.restoreWatch(copy));
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const a = Math.min(Number(fromIn.value), Number(toIn.value));
+    const b = Math.max(Number(fromIn.value), Number(toIn.value));
+    if (!a || !b) return;
+    let nums = Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    if (existing && !contiguous && a === exEps[0] && b === exEps[exEps.length - 1] && n === Number(existing.season)) nums = exEps;
+    if (!db.getShow(key) && m.fetchedAt) db.saveShow(m);
+    if (undatedBox?.checked) {
+      const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
+      db.setEpisodesSeen(key, n, nums, true);
+      toast(`${plural(nums.length, 'episode')} counted · ${plural(db.counts().episodesSeen, 'episode')} total`, () => db.restoreEps(key, before));
+    } else {
+      const date = form.elements.date.value;
+      if (!date) return;
+      if (existing) {
+        db.updateWatch(existing.id, { date, rating, note: form.elements.note.value, season: n, eps: db.toRanges(nums) });
+        toast('Diary entry updated');
+      } else {
+        const w = db.addEpisodeWatch({ showId: key, season: n, episodes: nums, date, rating, note: form.elements.note.value });
+        toast(`${epLabel(n, w.eps)} logged · ${plural(db.counts().episodesSeen, 'episode')} seen`, () => db.deleteWatch(w.id));
+      }
+    }
+    modal.close();
+  });
+  modal.showModal();
+}
+
 // ---- Diary -----------------------------------------------------------------
 
-function diary(view) {
+function diary(view, _, params) {
+  let diaryKind = params?.get('kind') || 'all';
   const render = () => {
     const s = db.getState();
-    const ws = [...s.watches].sort(db.byDateDesc);
+    const ws = [...s.watches].sort(db.byDateDesc).filter((w) => diaryKind === 'all' || (diaryKind === 'tv') === db.isTv(w.movieId));
+    if (!ws.length && diaryKind !== 'all' && s.watches.length) { diaryKind = 'all'; return render(); }
     if (!ws.length) {
-      app.innerHTML = `<h1>Diary</h1><section class="empty-hero"><p>Your diary holds every dated watch. Open a movie and tap <b>Log a watch</b> to add one.</p><p class="muted">Movies you marked as seen without a date count in your totals but stay out of the diary.</p></section>`;
+      app.innerHTML = `<h1>Diary</h1><section class="empty-hero"><p>Your diary holds every dated watch. Open a movie and tap <b>Log a watch</b>, or open a show and tap <b>Watched</b> for the next episode.</p><p class="muted">Movies you marked as seen without a date count in your totals but stay out of the diary.</p></section>`;
       return;
     }
     // Which watches are rewatches: anything after the first dated watch, or any watch of a movie also marked seen.
     const seenBefore = new Set();
     const rewatch = new Set();
     for (const w of [...ws].reverse()) {
+      if (db.isTv(w.movieId)) continue;
       if (seenBefore.has(w.movieId) || s.library[w.movieId]?.seen) rewatch.add(w.id);
       seenBefore.add(w.movieId);
     }
+    const monthCount = (list) => {
+      const films = list.filter((w) => !db.isTv(w.movieId)).length;
+      const eps = list.filter((w) => db.isTv(w.movieId)).reduce((n, w) => n + db.rangeSize(w.eps), 0);
+      return [films ? plural(films, 'film') : '', eps ? plural(eps, 'episode') : ''].filter(Boolean).join(' · ');
+    };
     const groups = new Map();
     for (const w of ws) {
       const k = w.date.slice(0, 7);
@@ -431,21 +871,30 @@ function diary(view) {
       groups.get(k).push(w);
     }
     app.innerHTML = `<h1>Diary <span class="count">${plural(ws.length, 'entry', 'entries')}</span></h1>
+      <div class="filter-row" role="group" aria-label="Show">${Object.entries(KINDS).map(([k, v]) => `<button type="button" class="chip ${k === diaryKind ? 'sel' : ''}" data-dk="${k}" aria-pressed="${k === diaryKind}">${v}</button>`).join('')}</div>
       ${[...groups].map(([month, list]) => `
-        <section class="month"><h2>${fmtMonth(month)} <span class="count">${plural(list.length, 'film')}</span></h2>
+        <section class="month"><h2>${fmtMonth(month)} <span class="count">${monthCount(list)}</span></h2>
         <ul class="diary">${list.map((w) => {
           const m = s.movies[w.movieId] || { title: 'Unknown', id: w.movieId };
+          const tv = db.isTv(w.movieId);
           return `<li><button type="button" class="diary-row" data-watch="${w.id}">
             <span class="day">${parseDate(w.date).getDate()}</span>
             ${poster(m.posterPath, m.title, 'w92', 'poster tiny')}
-            <span class="diary-text"><b>${esc(m.title)}</b> <span class="muted">${esc(m.year)}</span>
-              <span class="diary-meta">${w.rating ? stars(w.rating, { size: 'sm' }) : ''}${rewatch.has(w.id) ? '<span class="tag">Rewatch</span>' : ''}</span>
+            <span class="diary-text"><b>${esc(m.title)}</b> <span class="muted">${tv ? esc(epLabel(w.season, w.eps)) : esc(m.year)}</span>
+              <span class="diary-meta">${tv ? '<span class="tag tv">TV</span>' : ''}${w.rating ? stars(w.rating, { size: 'sm' }) : ''}${rewatch.has(w.id) ? '<span class="tag">Rewatch</span>' : ''}</span>
               ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
             </span>
           </button></li>`;
         }).join('')}</ul></section>`).join('')}`;
+    app.querySelectorAll('[data-dk]').forEach((b) => (b.onclick = () => { diaryKind = b.dataset.dk; history.replaceState(null, '', diaryKind === 'all' ? '#/diary' : `#/diary?kind=${diaryKind}`); render(); }));
     app.querySelectorAll('[data-watch]').forEach((b) => (b.onclick = () => {
       const w = db.getState().watches.find((x) => x.id === b.dataset.watch);
+      if (db.isTv(w.movieId)) {
+        const m = db.getShow(w.movieId) || { id: db.tmdbIdOf(w.movieId), title: 'Unknown', seasons: [] };
+        openEpisodeLog(m, { existing: w });
+        modal.querySelector('header').insertAdjacentHTML('beforeend', `<a class="link" href="${linkFor(w.movieId)}">Open show page</a>`);
+        return;
+      }
       const m = db.getMovie(w.movieId) || { id: w.movieId, title: 'Unknown', year: '' };
       openDiaryEntry(w, m);
     }));
@@ -460,29 +909,21 @@ function openDiaryEntry(w, m) {
   header.insertAdjacentHTML('beforeend', `<a class="link" href="#/movie/${m.id}">Open movie page</a>`);
 }
 
-// ---- Watchlist -------------------------------------------------------------
+// ---- Library (films, shows, watchlist) ---------------------------------------
 
-function posterGrid(ids, { showRating = false } = {}) {
+function posterGrid(ids, { showRating = false, progress = false } = {}) {
   const s = db.getState();
   return `<ul class="grid">${ids.map((id) => {
     const m = s.movies[id] || { title: 'Unknown' };
     const e = s.library[id] || {};
-    return `<li><a href="#/movie/${id}" title="${esc(m.title)} ${esc(m.year)}">${poster(m.posterPath, m.title)}
-      ${showRating ? `<span class="grid-meta">${e.rating ? stars(e.rating, { size: 'sm' }) : ''}</span>` : ''}</a></li>`;
+    const tv = db.isTv(id);
+    const p = tv && progress ? db.showProgress(id) : null;
+    return `<li><a href="${linkFor(id)}" title="${esc(m.title)} ${esc(m.year)}">${poster(m.posterPath, m.title)}
+      ${p ? `<span class="bar" aria-label="${p.done} of ${p.total} episodes"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 0}%"></i></span><span class="grid-meta small muted">${p.finished ? '✓ ' : ''}${p.done}/${p.total}${e.rating ? ' · ' + stars(e.rating, { size: 'sm' }) : ''}</span>` : ''}
+      ${!p && showRating ? `<span class="grid-meta">${e.rating ? stars(e.rating, { size: 'sm' }) : ''}</span>` : ''}
+      ${!p && tv && !showRating ? '<span class="grid-meta"><span class="tag tv">TV</span></span>' : ''}</a></li>`;
   }).join('')}</ul>`;
 }
-
-function watchlist(view) {
-  const render = () => {
-    const ids = db.watchlistIds();
-    app.innerHTML = `<h1>Watchlist <span class="count">${plural(ids.length, 'film')}</span></h1>
-      ${ids.length ? posterGrid(ids) : '<section class="empty-hero"><p>Nothing here yet. Tap <b>+ Watchlist</b> on any movie you want to see.</p></section>'}`;
-  };
-  view.refresh = render;
-  render();
-}
-
-// ---- Films (everything seen) ------------------------------------------------
 
 const SORTS = {
   recent: 'Recently added',
@@ -491,32 +932,284 @@ const SORTS = {
   year: 'Release year',
 };
 
-function films(view, _, params) {
-  let sort = params.get('sort') || 'recent';
+const TABS = { films: 'Films', shows: 'Shows', watchlist: 'Watchlist' };
+
+function library(view, tab, params) {
+  tab = TABS[tab] ? tab : 'films';
+  let sort = params?.get('sort') || 'recent';
   const render = () => {
     const s = db.getState();
-    const ids = [...db.watchedIds()];
-    const last = (id) => {
-      const ws = s.watches.filter((w) => w.movieId === id);
-      const dates = ws.map((w) => w.createdAt).concat(s.library[id]?.seenMarkedAt || []);
-      return dates.sort().pop() || '';
-    };
-    const title = (id) => (s.movies[id]?.title || '').toLowerCase();
-    const cmp = {
-      recent: (a, b) => last(b).localeCompare(last(a)),
-      title: (a, b) => title(a).localeCompare(title(b)),
-      rating: (a, b) => (s.library[b]?.rating || 0) - (s.library[a]?.rating || 0) || title(a).localeCompare(title(b)),
-      year: (a, b) => (s.movies[b]?.year || '').localeCompare(s.movies[a]?.year || ''),
-    }[sort];
-    ids.sort(cmp);
     const c = db.counts();
-    app.innerHTML = `<h1>Films <span class="count">${plural(ids.length, 'movie')} seen</span></h1>
-      <div class="toolbar">
-        <span class="muted small">${plural(c.diaryEntries, 'diary entry', 'diary entries')} · ${plural(c.rated, 'rated', 'rated')}</span>
-        <label class="small">Sort <select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    const tabs = `<div class="tabs" role="tablist">${Object.entries(TABS).map(([k, v]) => {
+      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : c.watchlist;
+      return `<a role="tab" href="#/library/${k}" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}">${v} <span class="count">${n.toLocaleString()}</span></a>`;
+    }).join('')}</div>`;
+    const title = (id) => (s.movies[id]?.title || '').toLowerCase();
+    let body = '';
+    if (tab === 'films') {
+      const ids = [...db.watchedIds()];
+      const last = (id) => {
+        const ws = s.watches.filter((w) => w.movieId === id);
+        const dates = ws.map((w) => w.createdAt).concat(s.library[id]?.seenMarkedAt || []);
+        return dates.sort().pop() || '';
+      };
+      const cmp = {
+        recent: (a, b) => last(b).localeCompare(last(a)),
+        title: (a, b) => title(a).localeCompare(title(b)),
+        rating: (a, b) => (s.library[b]?.rating || 0) - (s.library[a]?.rating || 0) || title(a).localeCompare(title(b)),
+        year: (a, b) => (s.movies[b]?.year || '').localeCompare(s.movies[a]?.year || ''),
+      }[sort] || (() => 0);
+      ids.sort(cmp);
+      const movieDiary = s.watches.filter((w) => !db.isTv(w.movieId)).length;
+      body = `<div class="toolbar">
+          <span class="muted small">${plural(movieDiary, 'diary entry', 'diary entries')} · ${plural(Object.entries(s.library).filter(([k, e]) => e.rating && !db.isTv(k)).length, 'rated', 'rated')}</span>
+          <label class="small">Sort <select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        </div>
+        ${ids.length ? posterGrid(ids, { showRating: true }) : '<section class="empty-hero"><p>Every movie you’ve seen lands here, dated or not. Search for one and tap <b>Seen</b>.</p></section>'}`;
+    } else if (tab === 'shows') {
+      const all = [...db.showIds()].map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }));
+      const watching = all.filter((x) => x.p.started && !x.p.finished).sort((a, b) => b.t.localeCompare(a.t));
+      const done = all.filter((x) => x.p.finished).sort((a, b) => b.t.localeCompare(a.t));
+      body = `<p class="muted small">${plural(c.episodesSeen, 'episode')} · ${plural(c.tvHours, 'hour')} of TV · ${plural(c.showsFinished, 'show')} finished</p>
+        ${watching.length ? `<section><h2>Watching <span class="count">${watching.length}</span></h2>
+          <div class="row-scroll wrap">${watching.filter((x) => x.p.next).map(continueCard).join('')}</div></section>` : ''}
+        ${done.length ? `<section><h2>Finished <span class="count">${done.length}</span></h2>${posterGrid(done.map((x) => x.key), { progress: true })}</section>` : ''}
+        ${!all.length ? '<section class="empty-hero"><p>Shows you start or finish land here. Search for one, then tap <b>Seen all</b>, tick episodes, or use <b>+1 episode</b> as you go.</p></section>' : ''}`;
+    } else {
+      const ids = db.watchlistIds();
+      body = ids.length ? posterGrid(ids) : '<section class="empty-hero"><p>Nothing here yet. Tap <b>+ Watchlist</b> on any movie or show you want to see.</p></section>';
+    }
+    app.innerHTML = `<h1>Library</h1>${tabs}${body}`;
+    const sortSel = app.querySelector('#sort');
+    if (sortSel) sortSel.onchange = (e) => { sort = e.target.value; history.replaceState(null, '', `#/library/films?sort=${sort}`); render(); };
+    app.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => logNextEpisode(b.dataset.next)));
+  };
+  view.refresh = render;
+  render();
+}
+
+// ---- Stats -------------------------------------------------------------------
+
+const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: 'short' }));
+const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2023, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'short' }));
+const hoursText = (min) => `${fmtHours(min)}${min >= 60 ? ' h' : ''}`;
+
+// Stacked columns: movies and shows. One shared y-scale, legend above.
+function columnChart(rows, { label, tip, caption }) {
+  const max = Math.max(1, ...rows.map((r) => r.movie + r.tv));
+  const nice = niceMax(max / 60) * 60;
+  return `<figure class="chart">
+    <div class="legend"><span><i class="sw movie"></i>Movies</span><span><i class="sw tv"></i>Shows</span><span class="muted">${caption}</span></div>
+    <div class="cols" style="--n:${rows.length}">
+      <div class="y-axis" aria-hidden="true"><span>${fmtHours(nice)}h</span><span>${fmtHours(nice / 2)}h</span><span>0</span></div>
+      ${rows.map((r) => {
+        const total = r.movie + r.tv;
+        return `<div class="col" tabindex="0" data-tip="${esc(tip(r))}" aria-label="${esc(tip(r))}">
+          <div class="stack" style="height:${(100 * total) / nice}%">
+            ${r.tv ? `<i class="seg tv" style="flex:${r.tv}"></i>` : ''}${r.movie ? `<i class="seg movie" style="flex:${r.movie}"></i>` : ''}
+          </div>
+          <span class="x">${esc(label(r))}</span>
+        </div>`;
+      }).join('')}
+    </div>
+    <details class="table-view"><summary>Show as a table</summary><table><thead><tr><th></th><th>Movies</th><th>Episodes</th><th>Hours</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><th>${esc(label(r))}</th><td>${r.movieCount}</td><td>${r.episodes}</td><td>${fmtHours(r.movie + r.tv)}</td></tr>`).join('')}
+    </tbody></table></details>
+  </figure>`;
+}
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= v) return k * p;
+  return 10 * p;
+}
+
+// Simple single-series columns (weekdays, rating spread).
+function miniColumns(rows, { label, value, tip }) {
+  const max = Math.max(1, ...rows.map(value));
+  return `<div class="cols mini-cols" style="--n:${rows.length}">${rows.map((r) => `<div class="col" tabindex="0" data-tip="${esc(tip(r))}" aria-label="${esc(tip(r))}">
+      <div class="stack" style="height:${(100 * value(r)) / max}%">${value(r) ? '<i class="seg one" style="flex:1"></i>' : ''}</div>
+      <span class="x">${esc(label(r))}</span></div>`).join('')}</div>`;
+}
+
+// Ranked horizontal bars with direct labels.
+function rankBars(rows, { label, value, detail, link } = {}) {
+  if (!rows.length) return '<p class="muted small">Nothing yet.</p>';
+  const max = Math.max(1, ...rows.map(value));
+  return `<ol class="rank">${rows.map((r) => `<li tabindex="0" data-tip="${esc(detail(r))}">
+      <span class="rank-label">${link ? `<a href="${link(r)}">${esc(label(r))}</a>` : esc(label(r))}</span>
+      <span class="rank-bar"><i style="width:${Math.max(2, (100 * value(r)) / max)}%"></i></span>
+      <span class="rank-val">${value(r).toLocaleString()}</span>
+    </li>`).join('')}</ol>`;
+}
+
+const titleDetail = (r) => `${plural(r.titles, 'title')} · ${hoursText(r.minutes)}${r.avg ? ` · avg ${r.avg.toFixed(1)}★` : ''}`;
+
+function posterRow(list, meta) {
+  const s = db.getState();
+  return `<div class="row-scroll">${list.map((x) => {
+    const m = s.movies[x.key] || { title: 'Unknown' };
+    return `<a class="mini" href="${linkFor(x.key)}">${poster(m.posterPath, m.title)}<span class="mini-meta">${meta(x)}</span></a>`;
+  }).join('')}</div>`;
+}
+
+function milestoneRow(n, what) {
+  const ms = stats.milestone(n);
+  return `<div class="milestone">
+    <div class="progress-top"><span><b>${n.toLocaleString()}</b> ${what}</span><span class="muted small">${ms.toGo.toLocaleString()} to ${ms.next.toLocaleString()}</span></div>
+    <span class="bar"><i style="width:${Math.round(ms.pct * 100)}%"></i></span>
+  </div>`;
+}
+
+function bindTips(root) {
+  let tipEl = document.getElementById('tip');
+  if (!tipEl) { tipEl = document.createElement('div'); tipEl.id = 'tip'; tipEl.setAttribute('role', 'tooltip'); document.body.appendChild(tipEl); }
+  const show = (el) => {
+    tipEl.textContent = el.dataset.tip;
+    tipEl.classList.add('show');
+    const r = el.getBoundingClientRect();
+    const w = tipEl.offsetWidth;
+    tipEl.style.left = `${Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2))}px`;
+    tipEl.style.top = `${Math.max(8, r.top - tipEl.offsetHeight - 8)}px`;
+  };
+  const hide = () => tipEl.classList.remove('show');
+  root.querySelectorAll('[data-tip]').forEach((el) => {
+    el.addEventListener('pointerenter', () => show(el));
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('focus', () => show(el));
+    el.addEventListener('blur', hide);
+  });
+  window.addEventListener('scroll', hide, { passive: true, once: true });
+}
+
+function periodChips(period, base = '#/stats') {
+  const ys = stats.years();
+  const thisYear = String(new Date().getFullYear());
+  if (!ys.includes(thisYear)) ys.unshift(thisYear);
+  return `<div class="filter-row" role="group" aria-label="Period">
+    <a class="chip ${period === 'all' ? 'sel' : ''}" href="${base}">All time</a>
+    ${ys.map((y) => `<a class="chip ${period === y ? 'sel' : ''}" href="${base}?p=${y}">${y}</a>`).join('')}
+  </div>`;
+}
+
+function statsView(view, _, params) {
+  const period = params?.get('p') || 'all';
+  const render = () => {
+    const r = stats.compute(period);
+    const t = r.totals;
+    const c = db.counts();
+    const empty = !t.movies && !t.shows;
+    const split = t.minutes ? Math.round((100 * t.movieMinutes) / t.minutes) : 0;
+    const timeRows = r.all ? r.byYear : r.byMonth;
+    app.innerHTML = `<h1>Stats</h1>
+      ${periodChips(period)}
+      ${!r.all ? `<a class="review-link" href="#/review/${period}">✨ Your ${period} in review</a>` : ''}
+      ${empty ? `<section class="empty-hero"><p>${r.all ? 'Log a movie or an episode and your numbers start here.' : `Nothing logged with a date in ${period} yet.`}</p></section>` : `
+      <section class="hero-stats">
+        <div class="big-num"><b>${fmtHours(t.minutes)}</b><span>hours watched${r.all ? '' : ` in ${period}`}</span></div>
+        <div class="tiles">
+          <div class="tile"><b>${t.movies.toLocaleString()}</b><span>movies${t.movieViews > t.movies ? ` · ${t.movieViews} views` : ''}</span></div>
+          <div class="tile"><b>${t.episodes.toLocaleString()}</b><span>episodes</span></div>
+          <div class="tile"><b>${t.shows.toLocaleString()}</b><span>shows${t.showsFinished != null ? ` · ${t.showsFinished} finished` : ''}</span></div>
+          <div class="tile"><b>${t.activeDays.toLocaleString()}</b><span>days with a watch</span></div>
+          <div class="tile"><b>${t.rewatches.toLocaleString()}</b><span>rewatches</span></div>
+          <div class="tile"><b>${t.avgRating ? t.avgRating.toFixed(2) : '–'}</b><span>average rating</span></div>
+        </div>
+        <div class="split" aria-label="Movies ${split}%, shows ${100 - split}% of time">
+          <div class="split-bar">${t.movieMinutes ? `<i class="seg movie" style="flex:${t.movieMinutes}"></i>` : ''}${t.tvMinutes ? `<i class="seg tv" style="flex:${t.tvMinutes}"></i>` : ''}</div>
+          <div class="split-labels"><span><i class="sw movie"></i>Movies ${hoursText(t.movieMinutes)} · ${split}%</span><span><i class="sw tv"></i>Shows ${hoursText(t.tvMinutes)} · ${100 - split}%</span></div>
+        </div>
+      </section>
+
+      ${r.all ? `<section class="panel"><h2>Next milestones</h2>
+        ${milestoneRow(c.moviesSeen, 'movies')}
+        ${milestoneRow(c.episodesSeen, 'episodes')}
+        ${milestoneRow(c.hours, 'hours')}
+        ${milestoneRow(c.diaryEntries, 'diary entries')}
+      </section>` : ''}
+
+      <section class="panel"><h2>${r.all ? 'Hours per year' : `Hours per month in ${period}`}</h2>
+        ${timeRows.length ? columnChart(timeRows, { label: (x) => (r.all ? String(x.key) : MONTHS[x.key]), caption: 'dated watches', tip: (x) => `${r.all ? x.key : MONTHS[x.key]}: ${hoursText(x.movie + x.tv)} · ${plural(x.movieCount, 'movie')} · ${plural(x.episodes, 'episode')}` }) : '<p class="muted small">Log watches with a date to see them over time.</p>'}
+        ${r.busiestMonth && r.busiestMonth.movie + r.busiestMonth.tv ? `<p class="small">Biggest month: <b>${MONTHS[r.busiestMonth.key]}</b> with ${hoursText(r.busiestMonth.movie + r.busiestMonth.tv)}.</p>` : ''}
+      </section>
+
+      <section class="panel"><h2>Streaks</h2>
+        <div class="tiles three">
+          <div class="tile"><b>${r.streak.best.length}</b><span>longest streak, days${r.streak.best.start && r.streak.best.length > 1 ? `<br>${fmtDate(r.streak.best.start)} – ${fmtDate(r.streak.best.end)}` : ''}</span></div>
+          <div class="tile"><b>${r.streak.current}</b><span>current streak, days</span></div>
+          <div class="tile"><b>${r.busiestDay ? hoursText(r.busiestDay.minutes) : '–'}</b><span>biggest day${r.busiestDay ? `<br>${fmtDate(r.busiestDay.date)} · ${[r.busiestDay.movies ? plural(r.busiestDay.movies, 'movie') : '', r.busiestDay.episodes ? plural(r.busiestDay.episodes, 'episode') : ''].filter(Boolean).join(', ')}` : ''}</span></div>
+        </div>
+        <h3>By day of the week</h3>
+        ${miniColumns([1, 2, 3, 4, 5, 6, 0].map((i) => r.byWeekday[i]), { label: (x) => WEEKDAYS[x.key], value: (x) => x.minutes, tip: (x) => `${WEEKDAYS[x.key]}: ${plural(x.entries, 'entry', 'entries')}, ${hoursText(x.minutes)}` })}
+      </section>
+
+      <div class="two-col">
+        <section class="panel"><h2>Genres</h2>${rankBars(r.genres, { label: (x) => x.key, value: (x) => x.titles, detail: titleDetail })}</section>
+        <section class="panel"><h2>Languages</h2>${rankBars(r.languages, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
+        <section class="panel"><h2>Decades</h2>${rankBars(r.decades, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
+        <section class="panel"><h2>Ratings <span class="count">${t.rated ? `${plural(t.rated, 'rated', 'rated')} · avg ${t.avgRating.toFixed(2)}` : ''}</span></h2>
+          ${t.rated ? miniColumns(r.ratingBuckets, { label: (x) => (x.key % 1 ? '½' : String(x.key)), value: (x) => x.count, tip: (x) => `${x.key} stars: ${plural(x.count, 'title')}` }) + '<p class="muted small center">½ to 5 stars</p>' : '<p class="muted small">Rate a few titles to see your spread.</p>'}</section>
+        <section class="panel"><h2>Directors</h2>${rankBars(r.directors, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
+        <section class="panel"><h2>Actors</h2>${rankBars(r.actors, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
       </div>
-      ${ids.length ? posterGrid(ids, { showRating: true }) : '<section class="empty-hero"><p>Every movie you’ve seen lands here, dated or not. Search for one and tap <b>Seen</b>.</p></section>'}`;
-    app.querySelector('#sort').onchange = (e) => { sort = e.target.value; history.replaceState(null, '', `#/films?sort=${sort}`); render(); };
+
+      ${r.mostEpisodes.length ? `<section><h2>Most episodes</h2>${posterRow(r.mostEpisodes, (x) => `<span>${plural(x.eps, 'episode')}</span><span class="muted">${hoursText(x.minutes)}</span>`)}</section>` : ''}
+      ${r.mostRewatched.length ? `<section><h2>Most rewatched</h2>${posterRow(r.mostRewatched, (x) => `<span>${x.views}× watched</span>${x.rating ? stars(x.rating, { size: 'sm' }) : ''}`)}</section>` : ''}
+      ${r.topRated.length ? `<section><h2>Highest rated</h2>${posterRow(r.topRated, (x) => stars(x.rating, { size: 'sm' }))}</section>` : ''}
+      ${r.all && (t.undatedMovies || t.undatedEpisodes) ? `<p class="muted small">All time includes ${[t.undatedMovies ? plural(t.undatedMovies, 'movie') : '', t.undatedEpisodes ? plural(t.undatedEpisodes, 'episode') : ''].filter(Boolean).join(' and ')} marked seen without a date. Year views only count dated diary entries.</p>` : ''}
+      ${!r.all ? '<p class="muted small">Year views count dated diary entries. Things marked seen without a date only count in All time.</p>' : ''}
+      `}`;
+    bindTips(app);
+  };
+  view.refresh = render;
+  render();
+}
+
+// ---- Year in review ----------------------------------------------------------
+
+function review(view, year, params) {
+  year = year || params?.get('p');
+  year = /^\d{4}$/.test(year || '') ? year : String(new Date().getFullYear());
+  const render = () => {
+    const r = stats.compute(year);
+    const t = r.totals;
+    const s = db.getState();
+    const name = (key) => s.movies[key]?.title || 'Unknown';
+    if (!t.entries) {
+      app.innerHTML = `<h1>${year} in review</h1><section class="empty-hero"><p>Nothing logged with a date in ${year} yet. Every watch you log with a date shows up here.</p><p><a href="#/stats">Back to stats</a></p></section>`;
+      return;
+    }
+    const g = r.genres[0], l = r.languages.find((x) => x.key !== 'en') || r.languages[0];
+    const bm = r.busiestMonth;
+    const binge = r.mostEpisodes[0];
+    const card = (big, small, extra = '') => `<section class="rv-card"><b>${big}</b><span>${small}</span>${extra}</section>`;
+    app.innerHTML = `<div class="review">
+      <header class="rv-head"><p class="muted">Reel Log</p><h1>Your ${year} in review</h1></header>
+      ${card(fmtHours(t.minutes), `hours of movies and TV across ${plural(t.activeDays, 'day')}`)}
+      <div class="rv-grid">
+        ${card(t.movies.toLocaleString(), t.newMovies ? `movies · ${t.newMovies} new to you` : 'movies')}
+        ${card(t.episodes.toLocaleString(), `episodes of ${plural(t.shows, 'show')}`)}
+      </div>
+      ${bm && bm.movie + bm.tv ? card(MONTHS[bm.key], `was your biggest month: ${hoursText(bm.movie + bm.tv)}`) : ''}
+      ${g ? card(esc(g.key), `was your top genre, ${plural(g.titles, 'title')}`) : ''}
+      ${l && l.key !== 'en' ? card(esc(l.label), `${plural(l.titles, 'title')} in ${esc(l.label)}`) : ''}
+      ${binge ? card(esc(name(binge.key)), `was your big binge: ${plural(binge.eps, 'episode')}, ${hoursText(binge.minutes)}`, posterRow([binge], () => '')) : ''}
+      <div class="rv-grid">
+        ${card(String(r.streak.best.length), `day streak${r.streak.best.length > 1 ? `, ${fmtDate(r.streak.best.start)} – ${fmtDate(r.streak.best.end)}` : ''}`)}
+        ${r.busiestDay ? card(hoursText(r.busiestDay.minutes), `on ${fmtDate(r.busiestDay.date)}, your biggest day`) : ''}
+      </div>
+      ${t.rewatches ? card(String(t.rewatches), `${t.rewatches === 1 ? 'rewatch' : 'rewatches'}. Old favourites still hit.`) : ''}
+      ${t.avgRating ? card(`${t.avgRating.toFixed(1)}★`, `average rating over ${plural(t.rated, 'title')}`) : ''}
+      ${r.topRated.length ? `<section class="rv-card wide"><span>Your highest rated</span>${posterRow(r.topRated, (x) => stars(x.rating, { size: 'sm' }))}</section>` : ''}
+      ${r.directors[0] && r.directors[0].titles > 1 ? card(esc(r.directors[0].label), `was your most watched director, ${plural(r.directors[0].titles, 'film')}`) : ''}
+      ${r.actors[0] && r.actors[0].titles > 1 ? card(esc(r.actors[0].label), `showed up in ${plural(r.actors[0].titles, 'title')} you watched`) : ''}
+      <div class="rv-grid">
+        ${r.first ? card(esc(name(r.first.key)), `opened your year on ${fmtDate(r.first.date)}`) : ''}
+        ${r.last ? card(esc(name(r.last.key)), `is the latest, on ${fmtDate(r.last.date)}`) : ''}
+      </div>
+      <p class="center"><a class="btn" href="#/stats?p=${year}">See every ${year} stat</a></p>
+    </div>`;
   };
   view.refresh = render;
   render();
@@ -556,7 +1249,7 @@ function settings(view) {
       ${syncPanel}
       <section class="panel">
         <h2>TMDB key</h2>
-        <p class="small">Movie search uses The Movie Database, which is free for personal use. Create an account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then copy the <b>API Read Access Token</b> (or API Key) from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> and paste it here. It's stored only on this device.</p>
+        <p class="small">Movie and show search uses The Movie Database, which is free for personal use. Create an account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then copy the <b>API Read Access Token</b> (or API Key) from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> and paste it here. It's stored only on this device.</p>
         <form id="keyForm" class="row">
           <input type="password" name="key" placeholder="Paste your TMDB token or key" value="${esc(tmdb.getKey())}" autocomplete="off" aria-label="TMDB key">
           <button class="btn primary" type="submit">Save</button>
@@ -566,7 +1259,7 @@ function settings(view) {
       <section class="panel">
         <h2>Backup file</h2>
         <p class="small">An extra copy for your own peace of mind. Download saves your whole log as one file. Restore adds everything from a file back into your log.</p>
-        <p class="small muted">${plural(c.moviesSeen, 'movie')} seen · ${plural(c.diaryEntries, 'diary entry', 'diary entries')} · ${plural(c.watchlist, 'film')} on watchlist</p>
+        <p class="small muted">${plural(c.moviesSeen, 'movie')} seen · ${plural(c.episodesSeen, 'episode')} seen · ${plural(c.diaryEntries, 'diary entry', 'diary entries')} · ${plural(c.watchlist, 'title')} on watchlist</p>
         <div class="row">
           <button class="btn" id="exportBtn" type="button">Download backup</button>
           <label class="btn" for="importFile">Restore from backup</label>
