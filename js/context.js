@@ -1,0 +1,94 @@
+// "Where and with whom" on a dated watch: the place, what it was watched on,
+// and the people there. All optional. Used by both log forms.
+
+import * as db from './db.js';
+import * as tmdb from './tmdb.js';
+import { esc } from './ui.js';
+
+export const PLACES = { cinema: 'Cinema', home: 'Home', friends: "Friend's place", travel: 'On the go', other: 'Elsewhere' };
+export const PLACE_ICON = { cinema: '🎟', home: '🛋', friends: '🏠', travel: '✈', other: '📍' };
+
+// Common in Norway. Your own past choices come first.
+const SERVICES = ['Netflix', 'Disney+', 'HBO Max', 'Viaplay', 'Prime Video', 'Apple TV+', 'SkyShowtime', 'NRK TV', 'TV 2 Play', 'Crunchyroll', 'Paramount+', 'Plex', 'Blu-ray', 'DVD', 'TV broadcast', 'Rented', 'Bought digitally'];
+
+function usage(field) {
+  const n = new Map();
+  for (const w of db.getState().watches) {
+    const vals = field === 'with' ? w.with || [] : w[field] ? [w[field]] : [];
+    for (const v of vals) n.set(v, (n.get(v) || 0) + 1);
+  }
+  return [...n].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+}
+
+export const pastPeople = () => usage('with');
+export const pastServices = () => usage('service');
+
+// HTML for the fields. key = the title, so its Norway streaming services can be suggested.
+export function fields(existing = null, key = null) {
+  const where = existing?.where || '';
+  const service = existing?.service || '';
+  const people = existing?.with || [];
+  const prov = key ? tmdb.cachedProviders(key) : null;
+  const suggest = [...new Set([...(prov?.stream || []).map((p) => p.name), ...pastServices(), ...SERVICES])];
+  const known = [...new Set([...people, ...pastPeople()])].slice(0, 14);
+  return `<fieldset class="ctx">
+    <legend>Where and with whom <span class="muted small">(optional)</span></legend>
+    <div class="chip-pick" role="radiogroup" aria-label="Where">${Object.entries(PLACES).map(([k, v]) => `<label class="chip-radio"><input type="radio" name="where" value="${k}" ${where === k ? 'checked' : ''}><span>${PLACE_ICON[k]} ${esc(v)}</span></label>`).join('')}</div>
+    <label class="svc" ${where === 'cinema' ? 'hidden' : ''}>Watched on <input type="text" name="service" list="svcList" value="${esc(service)}" placeholder="Netflix, Blu-ray, NRK TV…" autocomplete="off" enterkeyhint="next">
+      <datalist id="svcList">${suggest.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+    ${prov?.stream?.length && !service ? `<div class="chip-pick small svc-quick">${prov.stream.slice(0, 4).map((p) => `<button type="button" class="chip" data-svc="${esc(p.name)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+    <div class="with-box">
+      <span class="label">With</span>
+      <div class="chip-pick" id="withChips">${known.map((n) => `<label class="chip-check"><input type="checkbox" name="with" value="${esc(n)}" ${people.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div>
+      <input type="text" name="withNew" placeholder="${known.length ? 'Someone else? Type a name' : 'Names, separated by commas'}" autocomplete="off" aria-label="Add people">
+    </div>
+  </fieldset>`;
+}
+
+export function bind(root) {
+  const svc = root.querySelector('.svc');
+  const quick = root.querySelector('.svc-quick');
+  let lastWhere = root.querySelector('input[name=where]:checked')?.value || '';
+  root.querySelectorAll('input[name=where]').forEach((r) => {
+    // Tap the selected place again to clear it.
+    r.addEventListener('click', () => {
+      if (r.value === lastWhere) { r.checked = false; lastWhere = ''; } else lastWhere = r.value;
+      const cinema = lastWhere === 'cinema';
+      svc.hidden = cinema;
+      if (quick) quick.hidden = cinema;
+    });
+  });
+  root.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { root.querySelector('input[name=service]').value = b.dataset.svc; quick.hidden = true; }));
+  const add = root.querySelector('input[name=withNew]');
+  add.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ',') return;
+    e.preventDefault();
+    addNames(root, add.value);
+    add.value = '';
+  });
+}
+
+function addNames(root, text) {
+  const box = root.querySelector('#withChips');
+  for (const name of db.cleanNames(String(text).split(','))) {
+    const have = [...box.querySelectorAll('input')].find((i) => i.value.toLowerCase() === name.toLowerCase());
+    if (have) { have.checked = true; continue; }
+    box.insertAdjacentHTML('beforeend', `<label class="chip-check"><input type="checkbox" name="with" value="${esc(name)}" checked><span>${esc(name)}</span></label>`);
+  }
+}
+
+export function read(form) {
+  const fd = new FormData(form);
+  const people = [...fd.getAll('with'), ...String(fd.get('withNew') || '').split(',')];
+  const where = fd.get('where') || '';
+  return { where, service: where === 'cinema' ? '' : fd.get('service') || '', with: db.cleanNames(people) };
+}
+
+// Short line for diary rows: "🎟 Cinema · with Ida, Jon"
+export function summary(w) {
+  const bits = [];
+  if (w.where) bits.push(`${PLACE_ICON[w.where] || ''} ${PLACES[w.where] || w.where}`);
+  if (w.service) bits.push(w.service);
+  if (w.with?.length) bits.push(`with ${w.with.join(', ')}`);
+  return bits.join(' · ');
+}

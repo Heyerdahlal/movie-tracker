@@ -36,6 +36,24 @@
 //                       a whole evening of episodes.
 //
 // An episode counts as seen if it is in eps OR in any dated TV entry.
+//
+// Added later (all optional, so older logs keep working):
+//
+//   watches[].where    "cinema" | "home" | "friends" | "travel" | "other"
+//   watches[].service  what it was watched on, e.g. "Netflix" or "Blu-ray"
+//   watches[].with     names of the people it was watched with
+//   library[key].alertOff  "S4E2": the latest aired episode when a new
+//                      episode alert was dismissed, so it stays hidden until
+//                      something newer airs.
+//   lists:       { [listId]: { id, name, createdAt, updatedAt, deletedAt,
+//                  items: { [key]: { on, at } } } }   tags and custom lists.
+//                Each item merges on its own, so adding a title to a list on
+//                two devices keeps both.
+//   goals:       { [year]: { films, episodes, hours, updatedAt } }
+//   collections: { [id]: { id, type, ref, role, name, addedAt, updatedAt,
+//                  removed } }  franchises, people and top lists being tracked.
+//   movies[id].partial  a quick copy saved from a browse list; the full
+//                details are filled in shortly after.
 
 const DB_NAME = 'movie-tracker';
 const STORE = 'kv';
@@ -43,7 +61,7 @@ const KEY = 'state';
 export const SCHEMA_VERSION = 1;
 
 function emptyState() {
-  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {} };
+  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {} };
 }
 
 let state = emptyState();
@@ -160,6 +178,15 @@ export function saveMovie(snapshot) {
   save();
 }
 
+// A quick copy from a browse list, so tapping Seen on poster after poster is
+// instant. The full details (runtime, directors, cast) are fetched right after.
+export function saveMovieLite(r) {
+  const id = String(r.id);
+  if (state.movies[id]) return;
+  state.movies[id] = { id: r.id, title: r.title, originalTitle: r.originalTitle, year: r.year, releaseDate: r.releaseDate || null, genres: r.genres || [], originalLanguage: r.originalLanguage, posterPath: r.posterPath, runtime: 0, directors: [], cast: [], partial: true };
+  save();
+}
+
 export function getMovie(id) { return state.movies[String(id)] || null; }
 export function getEntry(id) { return state.library[String(id)] || null; }
 
@@ -193,8 +220,28 @@ export function setWatchlist(movieId, on) {
 
 // ---- Dated watches (diary) ------------------------------------------------
 
-export function addWatch({ movieId, date, rating = null, note = '' }) {
-  const w = { id: uid(), movieId: String(movieId), date, rating: rating || null, note: note.trim(), createdAt: new Date().toISOString(), source: 'app' };
+// Where, how and with whom. Empty values are left out to keep the log small.
+function context({ where, service, with: people } = {}) {
+  const out = {};
+  if (where) out.where = where;
+  if (service && String(service).trim()) out.service = String(service).trim();
+  const names = cleanNames(people);
+  if (names.length) out.with = names;
+  return out;
+}
+
+export function cleanNames(list) {
+  const seen = new Set();
+  const out = [];
+  for (const n of list || []) {
+    const name = String(n).trim().replace(/\s+/g, ' ');
+    if (name && !seen.has(name.toLowerCase())) { seen.add(name.toLowerCase()); out.push(name); }
+  }
+  return out;
+}
+
+export function addWatch({ movieId, date, rating = null, note = '', ...ctx }) {
+  const w = { id: uid(), movieId: String(movieId), date, rating: rating || null, note: note.trim(), createdAt: new Date().toISOString(), source: 'app', ...context(ctx) };
   w.updatedAt = w.createdAt;
   state.watches.push(w);
   const e = entry(movieId);
@@ -206,10 +253,10 @@ export function addWatch({ movieId, date, rating = null, note = '' }) {
 }
 
 // A dated TV entry: one or more episodes of one season, watched on a day.
-export function addEpisodeWatch({ showId, season, episodes, date, rating = null, note = '' }) {
+export function addEpisodeWatch({ showId, season, episodes, date, rating = null, note = '', ...ctx }) {
   const key = showKey(showId);
   const now = new Date().toISOString();
-  const w = { id: uid(), movieId: key, kind: 'tv', season: Number(season), eps: toRanges(episodes), date, rating: rating || null, note: (note || '').trim(), createdAt: now, updatedAt: now, source: 'app' };
+  const w = { id: uid(), movieId: key, kind: 'tv', season: Number(season), eps: toRanges(episodes), date, rating: rating || null, note: (note || '').trim(), createdAt: now, updatedAt: now, source: 'app', ...context(ctx) };
   state.watches.push(w);
   const e = entry(key);
   e.watchlist = false;
@@ -221,7 +268,12 @@ export function addEpisodeWatch({ showId, season, episodes, date, rating = null,
 export function updateWatch(id, patch) {
   const w = state.watches.find((x) => x.id === id);
   if (!w) return;
-  Object.assign(w, patch, { note: (patch.note ?? w.note).trim(), updatedAt: new Date().toISOString() });
+  const { where, service, with: people, ...rest } = patch;
+  Object.assign(w, rest, { note: (patch.note ?? w.note ?? '').trim(), updatedAt: new Date().toISOString() });
+  if ('where' in patch || 'service' in patch || 'with' in patch) {
+    delete w.where; delete w.service; delete w.with;
+    Object.assign(w, context({ where, service, with: people }));
+  }
   if (patch.rating && !isTv(w.movieId)) { const e = entry(w.movieId); e.rating = patch.rating; touch(e); }
   save();
 }
@@ -400,7 +452,7 @@ export function showProgress(id, show = null) {
   if (!next && done < total) next = findFrom(0, 1);
   let all = 0;
   for (const set of seen.values()) all += set.size;
-  return { total, done, episodesSeen: all, next, started: all > 0, finished: total > 0 && done >= total, show };
+  return { total, done, episodesSeen: all, next, lastSeen, started: all > 0, finished: total > 0 && done >= total, show };
 }
 
 export function showIds() {
@@ -479,6 +531,122 @@ export function counts(today = new Date()) {
   };
 }
 
+
+// ---- Alerts ---------------------------------------------------------------
+
+export function dismissAlert(key, marker) {
+  const e = entry(key);
+  e.alertOff = marker;
+  touch(e);
+  save();
+}
+
+// ---- Lists and tags -------------------------------------------------------
+
+const liveLists = () => Object.values(state.lists || {}).filter((l) => !l.deletedAt);
+
+export function allLists() {
+  return liveLists().sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function getList(id) { const l = state.lists?.[id]; return l && !l.deletedAt ? l : null; }
+
+export function createList(name) {
+  name = String(name || '').trim();
+  if (!name) return null;
+  const have = liveLists().find((l) => l.name.toLowerCase() === name.toLowerCase());
+  if (have) return have;
+  const now = new Date().toISOString();
+  const l = { id: uid(), name, createdAt: now, updatedAt: now, deletedAt: null, items: {} };
+  state.lists[l.id] = l;
+  save();
+  return l;
+}
+
+export function renameList(id, name) {
+  const l = getList(id);
+  name = String(name || '').trim();
+  if (!l || !name) return;
+  l.name = name;
+  l.updatedAt = new Date().toISOString();
+  save();
+}
+
+export function deleteList(id) {
+  const l = state.lists?.[id];
+  if (!l) return;
+  l.deletedAt = l.updatedAt = new Date().toISOString();
+  save();
+}
+
+export function restoreList(id) {
+  const l = state.lists?.[id];
+  if (!l) return;
+  l.deletedAt = null;
+  l.updatedAt = new Date().toISOString();
+  save();
+}
+
+export function setInList(id, key, on) {
+  const l = getList(id);
+  if (!l) return;
+  l.items[String(key)] = { on: !!on, at: new Date().toISOString() };
+  save();
+}
+
+export function listKeys(id) {
+  const l = getList(id);
+  if (!l) return [];
+  return Object.entries(l.items).filter(([, v]) => v.on).sort((a, b) => (b[1].at || '').localeCompare(a[1].at || '')).map(([k]) => k);
+}
+
+export function listsFor(key) {
+  key = String(key);
+  return allLists().filter((l) => l.items[key]?.on);
+}
+
+// ---- Goals ----------------------------------------------------------------
+
+export function getGoal(year) {
+  const g = state.goals?.[String(year)];
+  return g && (g.films || g.episodes || g.hours) ? g : null;
+}
+
+export function setGoal(year, { films = 0, episodes = 0, hours = 0 }) {
+  const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+  state.goals[String(year)] = { films: n(films), episodes: n(episodes), hours: n(hours), updatedAt: new Date().toISOString() };
+  save();
+}
+
+// ---- Tracked collections ----------------------------------------------------
+// type: "franchise" (TMDB collection), "person" (role "directing" or
+// "acting"), or "top" (ref "movies" or "shows").
+
+export const collectionId = (type, ref, role = '') => `${type}:${ref}${role ? ':' + role : ''}`;
+
+export function trackedCollections() {
+  return Object.values(state.collections || {}).filter((c) => !c.removed).sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''));
+}
+
+export function isTracked(id) { return !!(state.collections?.[id] && !state.collections[id].removed); }
+
+export function track({ type, ref, role = '', name }) {
+  const id = collectionId(type, ref, role);
+  const now = new Date().toISOString();
+  const old = state.collections[id];
+  state.collections[id] = { id, type, ref: String(ref), role, name, addedAt: old && !old.removed ? old.addedAt : now, updatedAt: now, removed: false };
+  save();
+  return id;
+}
+
+export function untrack(id) {
+  const c = state.collections?.[id];
+  if (!c) return;
+  c.removed = true;
+  c.updatedAt = new Date().toISOString();
+  save();
+}
+
 // ---- Merging (sync between devices) ---------------------------------------
 //
 // Two copies of the log are combined so nothing is lost:
@@ -486,6 +654,9 @@ export function counts(today = new Date()) {
 //              happened after the last edit.
 //   library  - per movie, the copy changed last wins.
 //   movies   - union; the fresher snapshot wins.
+//   lists    - per list the copy changed last wins for name and delete;
+//              titles in a list merge one by one.
+//   goals, collections - per year / per id, the copy changed last wins.
 
 const stamp = (w) => w.updatedAt || w.createdAt || '';
 const later = (a, b) => ((a || '') >= (b || '') ? a : b);
@@ -503,6 +674,15 @@ function mergeEntry(x, y) {
     eps[n] = !q ? p : !p ? q : (p.at || '') >= (q.at || '') ? p : q;
   }
   return { ...win, kind: 'tv', eps };
+}
+
+function newestById(x = {}, y = {}) {
+  const out = {};
+  for (const id of new Set([...Object.keys(x || {}), ...Object.keys(y || {})])) {
+    const p = x?.[id], q = y?.[id];
+    out[id] = !q ? p : !p ? q : (p.updatedAt || '') >= (q.updatedAt || '') ? p : q;
+  }
+  return out;
 }
 
 export function merge(a, b) {
@@ -524,6 +704,19 @@ export function merge(a, b) {
     if (!have || stamp(w) > stamp(have)) byId.set(w.id, w);
   }
   out.watches = [...byId.values()].filter((w) => !(out.deletedWatches[w.id] > stamp(w)));
+  out.goals = newestById(a.goals, b.goals);
+  out.collections = newestById(a.collections, b.collections);
+  for (const id of new Set([...Object.keys(a.lists || {}), ...Object.keys(b.lists || {})])) {
+    const x = a.lists?.[id], y = b.lists?.[id];
+    if (!x || !y) { out.lists[id] = x || y; continue; }
+    const win = (x.updatedAt || '') >= (y.updatedAt || '') ? x : y;
+    const items = {};
+    for (const k of new Set([...Object.keys(x.items || {}), ...Object.keys(y.items || {})])) {
+      const p = x.items?.[k], q = y.items?.[k];
+      items[k] = !q ? p : !p ? q : (p.at || '') >= (q.at || '') ? p : q;
+    }
+    out.lists[id] = { ...win, items };
+  }
   return out;
 }
 
