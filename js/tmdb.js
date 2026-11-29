@@ -26,6 +26,43 @@ async function get(path, params = {}) {
   return res.json();
 }
 
+// Movies and shows together. TMDB matches original, translated and
+// alternative titles, so "Sousou no Frieren", "葬送のフリーレン" and
+// "Frieren" all find the same anime.
+export async function searchAll(query, page = 1) {
+  const data = await get('/search/multi', { query, page, include_adult: 'false' });
+  return {
+    page: data.page,
+    totalPages: data.total_pages,
+    results: (data.results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv').map((m) => (m.media_type === 'tv' ? {
+      kind: 'tv',
+      id: m.id,
+      title: m.name,
+      originalTitle: m.original_name,
+      year: (m.first_air_date || '').slice(0, 4),
+      posterPath: m.poster_path,
+      overview: m.overview,
+      originalLanguage: m.original_language,
+      popularity: m.popularity,
+    } : {
+      kind: 'movie',
+      id: m.id,
+      title: m.title,
+      originalTitle: m.original_title,
+      year: (m.release_date || '').slice(0, 4),
+      posterPath: m.poster_path,
+      overview: m.overview,
+      originalLanguage: m.original_language,
+      popularity: m.popularity,
+    })),
+  };
+}
+
+export async function searchShows(query, page = 1) {
+  const data = await get('/search/tv', { query, page, include_adult: 'false' });
+  return (data.results || []).map((m) => ({ kind: 'tv', id: m.id, title: m.name, originalTitle: m.original_name, year: (m.first_air_date || '').slice(0, 4), posterPath: m.poster_path, overview: m.overview, originalLanguage: m.original_language }));
+}
+
 export async function search(query, page = 1) {
   const data = await get('/search/movie', { query, page, include_adult: 'false' });
   return {
@@ -73,4 +110,63 @@ export async function details(id) {
   };
   detailCache.set(id, snap);
   return snap;
+}
+
+// ---- TV ---------------------------------------------------------------------
+
+const showCache = new Map();
+
+export async function showDetails(id) {
+  id = String(id).replace(/^tv:/, '');
+  if (showCache.has(id)) return showCache.get(id);
+  const t = await get(`/tv/${id}`, { append_to_response: 'aggregate_credits,external_ids' });
+  const last = t.last_episode_to_air;
+  const next = t.next_episode_to_air;
+  const isAnimation = (t.genres || []).some((g) => g.id === 16);
+  const avg = (t.episode_run_time || []).filter(Boolean);
+  const snap = {
+    kind: 'tv',
+    id: t.id,
+    title: t.name,
+    originalTitle: t.original_name,
+    year: (t.first_air_date || '').slice(0, 4),
+    endYear: t.status === 'Ended' || t.status === 'Canceled' ? (t.last_air_date || '').slice(0, 4) : '',
+    firstAirDate: t.first_air_date || null,
+    status: t.status || '',
+    genres: (t.genres || []).map((g) => g.name),
+    creators: (t.created_by || []).map((c) => ({ id: c.id, name: c.name })),
+    cast: (t.aggregate_credits?.cast || []).slice(0, 12).map((c) => ({ id: c.id, name: c.name, character: c.roles?.[0]?.character || '', episodes: c.total_episode_count })),
+    countries: t.origin_country || [],
+    originalLanguage: t.original_language,
+    networks: (t.networks || []).slice(0, 3).map((n) => n.name),
+    overview: t.overview,
+    tagline: t.tagline,
+    posterPath: t.poster_path,
+    backdropPath: t.backdrop_path,
+    imdbId: t.external_ids?.imdb_id || null,
+    tmdbRating: t.vote_average,
+    episodeRuntime: avg.length ? Math.round(avg.reduce((a, b) => a + b, 0) / avg.length) : (last?.runtime || next?.runtime || (isAnimation ? 24 : 45)),
+    numberOfSeasons: t.number_of_seasons || 0,
+    numberOfEpisodes: t.number_of_episodes || 0,
+    seasons: (t.seasons || []).map((s) => ({ n: s.season_number, name: s.name, episodes: s.episode_count || 0, airDate: s.air_date || null, posterPath: s.poster_path })),
+    lastAired: last ? { season: last.season_number, episode: last.episode_number, date: last.air_date } : null,
+    nextAir: next ? { season: next.season_number, episode: next.episode_number, date: next.air_date } : null,
+    fetchedAt: new Date().toISOString(),
+  };
+  showCache.set(id, snap);
+  return snap;
+}
+
+const seasonCache = new Map();
+
+export async function season(id, n) {
+  id = String(id).replace(/^tv:/, '');
+  const k = `${id}/${n}`;
+  if (seasonCache.has(k)) return seasonCache.get(k);
+  const s = await get(`/tv/${id}/season/${n}`);
+  const eps = (s.episodes || []).map((e) => ({ n: e.episode_number, name: e.name, airDate: e.air_date || null, runtime: e.runtime || 0 }));
+  const rts = eps.map((e) => e.runtime).filter(Boolean);
+  const out = { n: Number(n), name: s.name, episodes: eps, runtime: rts.length ? Math.round(rts.reduce((a, b) => a + b, 0) / rts.length) : 0 };
+  seasonCache.set(k, out);
+  return out;
 }
