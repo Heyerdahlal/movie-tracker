@@ -1,0 +1,556 @@
+// Catching up, people, franchises, collections and where to stream.
+//
+// Every list here is a grid of posters with a Seen button on each one, so
+// years of history can go in one tap at a time, without searching.
+
+import * as db from './db.js';
+import * as tmdb from './tmdb.js';
+import * as stats from './stats.js';
+import { app, esc, plural, poster, toast, errorText, ensureShow, fmtDate, linkFor, keyMissingBanner } from './ui.js';
+
+const THIS_YEAR = new Date().getFullYear();
+const today = () => new Date().toISOString().slice(0, 10);
+const keyOf = (it) => (it.kind === 'tv' ? db.showKey(it.id) : String(it.id));
+const released = (it) => !!it.releaseDate && it.releaseDate <= today();
+
+// ---- Seen state of one poster ---------------------------------------------------
+
+function itemState(it) {
+  const key = keyOf(it);
+  if (it.kind === 'tv') {
+    if (!db.getShow(key)) return { seen: false, label: 'Seen' };
+    const p = db.showProgress(key);
+    if (p.finished) return { seen: true, label: '✓ Seen' };
+    if (p.started) return { seen: false, part: true, label: `${p.done}/${p.total}` };
+    return { seen: false, label: 'Seen' };
+  }
+  const dated = db.watchesFor(key).length;
+  const seen = db.isWatched(key);
+  return { seen, dated, label: seen ? (dated > 1 ? `✓ ${dated}×` : '✓ Seen') : 'Seen' };
+}
+
+export function isSeen(key) {
+  if (db.isTv(key)) return db.getShow(key) ? db.showProgress(key).finished : false;
+  return db.isWatched(key);
+}
+
+function cell(it) {
+  const st = itemState(it);
+  const key = keyOf(it);
+  return `<li class="seen-cell ${st.seen ? 'is-seen' : ''}" data-key="${esc(key)}">
+    <a href="${linkFor(key)}" title="${esc(it.title)} ${esc(it.year)}">${poster(it.posterPath, it.title)}</a>
+    <button type="button" class="seen-btn ${st.seen ? 'on' : ''} ${st.part ? 'part' : ''}" data-seen="${esc(key)}" aria-pressed="${st.seen}" aria-label="${esc(it.title)}: ${st.seen ? 'seen' : 'mark as seen'}">${esc(st.label)}</button>
+    <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.character ? ` · ${esc(it.character)}` : ''}</span></span>
+  </li>`;
+}
+
+export function seenGrid(items) {
+  return `<ul class="grid seen-grid">${items.map(cell).join('')}</ul>`;
+}
+
+// Update buttons in place so the page doesn't jump while you tap through it.
+export function paintGrid(root, items) {
+  const byKey = new Map(items.map((it) => [keyOf(it), it]));
+  root.querySelectorAll('.seen-cell').forEach((li) => {
+    const it = byKey.get(li.dataset.key);
+    if (!it) return;
+    const st = itemState(it);
+    li.classList.toggle('is-seen', st.seen);
+    const b = li.querySelector('.seen-btn');
+    b.textContent = st.label;
+    b.classList.toggle('on', st.seen);
+    b.classList.toggle('part', !!st.part);
+    b.setAttribute('aria-pressed', st.seen);
+  });
+}
+
+export function progressLine(items, what = 'shown') {
+  const n = items.length;
+  const seen = items.filter((it) => isSeen(keyOf(it))).length;
+  return `<div class="catch-progress"><div class="progress-top"><span>You've seen <b>${seen.toLocaleString()}</b> of ${n.toLocaleString()} ${esc(what)}</span><span class="muted small">${n ? Math.round((100 * seen) / n) : 0}%</span></div><span class="bar big"><i style="width:${n ? Math.round((100 * seen) / n) : 0}%"></i></span></div>`;
+}
+
+let fillTimer;
+function fillSoon() {
+  clearTimeout(fillTimer);
+  fillTimer = setTimeout(() => import('./alerts.js').then((a) => a.fillMovies(40)), 2500);
+}
+
+// One handler for every grid on the page.
+export function bindGrid(root, getItems, view) {
+  const handler = async (e) => {
+    if (view.dead) { root.removeEventListener('click', handler); return; }
+    const b = e.target.closest('[data-seen]');
+    if (!b) return;
+    e.preventDefault();
+    const key = b.dataset.seen;
+    const it = getItems().find((x) => keyOf(x) === key);
+    if (!it) return;
+    if (it.kind === 'tv') {
+      const p = db.getShow(key) ? db.showProgress(key) : null;
+      if (p?.finished) { toast('All seen. Open the show to change episodes.'); return; }
+      b.disabled = true;
+      b.textContent = '…';
+      try {
+        await ensureShow(it.id);
+        const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
+        const prevWl = !!db.getEntry(key)?.watchlist;
+        const added = db.markAllAired(key);
+        toast(`${it.title}: ${plural(added, 'episode')} · ${plural(db.counts().episodesSeen, 'episode')} total`, () => db.restoreEps(key, before, prevWl));
+      } catch { toast("Couldn't reach TMDB to save that show"); }
+      b.disabled = false;
+      paintGrid(root, getItems());
+      return;
+    }
+    if (db.watchesFor(key).length) { toast(`${it.title} is in your diary`); return; }
+    const was = !!db.getEntry(key)?.seen;
+    const prevWl = !!db.getEntry(key)?.watchlist;
+    db.saveMovieLite(it);
+    db.setSeen(key, !was);
+    if (!was) {
+      fillSoon();
+      toast(`${it.title} · ${plural(db.counts().moviesSeen, 'movie')} seen`, () => { db.setSeen(key, false); if (prevWl) db.setWatchlist(key, true); });
+    }
+  };
+  root.addEventListener('click', handler);
+}
+
+// ---- Catch up (browse lists) ----------------------------------------------------
+
+const LANGS = { ja: 'Japanese', ko: 'Korean', no: 'Norwegian', sv: 'Swedish', da: 'Danish', fr: 'French', es: 'Spanish', it: 'Italian', de: 'German', zh: 'Chinese', cn: 'Cantonese', hi: 'Hindi', th: 'Thai' };
+const yearsList = () => Array.from({ length: THIS_YEAR - 1919 }, (_, i) => String(THIS_YEAR - i));
+const decadesList = () => Array.from({ length: Math.floor(THIS_YEAR / 10) - 191 }, (_, i) => String(Math.floor(THIS_YEAR / 10) * 10 - i * 10));
+
+const LENSES = {
+  movie: {
+    known: { label: 'Most seen ever', fetch: (_, p) => tmdb.discover('movie', {}, p), what: 'the most watched films' },
+    year: { label: 'By year', pick: yearsList, def: String(THIS_YEAR - 1), fetch: (v, p) => tmdb.discover('movie', { year: v }, p), what: (v) => `the biggest films of ${v}` },
+    decade: { label: 'By decade', pick: decadesList, fmt: (v) => `${v}s`, def: '2000', fetch: (v, p) => tmdb.discover('movie', { from: `${v}-01-01`, to: `${Number(v) + 9}-12-31` }, p), what: (v) => `the biggest films of the ${v}s` },
+    top: { label: 'Top rated', fetch: (_, p) => tmdb.topRated('movie', p), what: 'the top rated films', track: { ref: 'movies', name: 'Top 250 movies' } },
+    now: { label: 'Popular now', fetch: (_, p) => tmdb.popular('movie', p), what: 'popular films' },
+    genre: { label: 'By genre', pick: () => Object.keys(tmdb.MOVIE_GENRES), fmt: (v) => tmdb.MOVIE_GENRES[v], def: '878', fetch: (v, p) => tmdb.discover('movie', { genre: v }, p), what: (v) => `the biggest ${tmdb.MOVIE_GENRES[v]} films` },
+    anime: { label: 'Anime films', fetch: (_, p) => tmdb.discover('movie', { genre: 16, lang: 'ja' }, p), what: 'the biggest anime films' },
+    lang: { label: 'By language', pick: () => Object.keys(LANGS), fmt: (v) => LANGS[v], def: 'ko', fetch: (v, p) => tmdb.discover('movie', { lang: v }, p), what: (v) => `the biggest ${LANGS[v]} films` },
+    series: { label: 'Franchises', special: true },
+  },
+  tv: {
+    known: { label: 'Most seen ever', fetch: (_, p) => tmdb.discover('tv', {}, p), what: 'the most watched shows' },
+    year: { label: 'By year', pick: yearsList, def: String(THIS_YEAR - 1), fetch: (v, p) => tmdb.discover('tv', { year: v }, p), what: (v) => `the biggest shows from ${v}` },
+    top: { label: 'Top rated', fetch: (_, p) => tmdb.topRated('tv', p), what: 'the top rated shows', track: { ref: 'shows', name: 'Top 100 shows' } },
+    now: { label: 'Popular now', fetch: (_, p) => tmdb.popular('tv', p), what: 'popular shows' },
+    anime: { label: 'Anime', fetch: (_, p) => tmdb.discover('tv', { genre: 16, lang: 'ja' }, p), what: 'the biggest anime series' },
+    kdrama: { label: 'K-dramas', fetch: (_, p) => tmdb.discover('tv', { genre: 18, lang: 'ko' }, p), what: 'the biggest K-dramas' },
+    genre: { label: 'By genre', pick: () => Object.keys(tmdb.TV_GENRES), fmt: (v) => tmdb.TV_GENRES[v], def: '10765', fetch: (v, p) => tmdb.discover('tv', { genre: v }, p), what: (v) => `the biggest ${tmdb.TV_GENRES[v]} shows` },
+    lang: { label: 'By language', pick: () => Object.keys(LANGS), fmt: (v) => LANGS[v], def: 'ja', fetch: (v, p) => tmdb.discover('tv', { lang: v }, p), what: (v) => `the biggest ${LANGS[v]} shows` },
+  },
+};
+
+const FRANCHISES = ['Star Wars', 'Harry Potter', 'The Lord of the Rings', 'James Bond', 'The Avengers', 'Mission: Impossible', 'Jurassic Park', 'The Fast and the Furious', 'Toy Story', 'Alien', 'The Matrix', 'Back to the Future', 'Indiana Jones', 'Pirates of the Caribbean', 'The Dark Knight', 'John Wick', 'The Hunger Games', 'Shrek', 'The Godfather', 'Rocky', 'Terminator', 'Mad Max', 'Spider-Man', 'Despicable Me', 'Studio Ghibli', 'Detective Conan'];
+
+export function browse(view, _, params) {
+  let kind = params?.get('k') === 'tv' ? 'tv' : 'movie';
+  let lensKey = LENSES[kind][params?.get('l')] ? params.get('l') : 'known';
+  let value = params?.get('v') || '';
+  let hideSeen = (() => { try { return localStorage.getItem('hideSeen') === '1'; } catch { return false; } })();
+  let items = [], page = 0, totalPages = 1, loading = false, seq = 0;
+
+  const lens = () => LENSES[kind][lensKey];
+  const val = () => (lens().pick ? (lens().pick().includes(value) ? value : lens().def) : '');
+  const setUrl = () => history.replaceState(null, '', `#/browse?${new URLSearchParams({ k: kind, l: lensKey, ...(lens().pick ? { v: val() } : {}) })}`);
+
+  const shell = () => {
+    const L = lens();
+    const what = typeof L.what === 'function' ? L.what(val()) : L.what;
+    app.innerHTML = `<h1>Catch up</h1>
+      <p class="muted small lead">Tap <b>Seen</b> on everything you've watched. No dates needed, it all counts toward your totals.</p>
+      ${tmdb.hasKey() ? '' : keyMissingBanner()}
+      <div class="tabs" role="tablist">
+        <a role="tab" href="#/browse?k=movie" class="${kind === 'movie' ? 'sel' : ''}" aria-selected="${kind === 'movie'}">Movies</a>
+        <a role="tab" href="#/browse?k=tv" class="${kind === 'tv' ? 'sel' : ''}" aria-selected="${kind === 'tv'}">Shows</a>
+      </div>
+      <div class="filter-row lens-row" role="group" aria-label="List">${Object.entries(LENSES[kind]).map(([k, v]) => `<button type="button" class="chip ${k === lensKey ? 'sel' : ''}" data-lens="${k}" aria-pressed="${k === lensKey}">${esc(v.label)}</button>`).join('')}</div>
+      ${L.special ? '<div id="franchises"></div>' : `
+      <div class="toolbar">
+        ${L.pick ? `<label class="small">${esc(L.label.replace('By ', ''))} <select id="pick">${L.pick().map((x) => `<option value="${esc(x)}" ${x === val() ? 'selected' : ''}>${esc(L.fmt ? L.fmt(x) : x)}</option>`).join('')}</select></label>` : '<span></span>'}
+        <label class="check small"><input type="checkbox" id="hideSeen" ${hideSeen ? 'checked' : ''}> Hide what I've seen</label>
+      </div>
+      ${L.track ? `<div id="trackBox"></div>` : ''}
+      <div id="prog"></div>
+      <div id="grid"></div>
+      <div id="more" class="center"></div>`}`;
+    app.querySelectorAll('[data-lens]').forEach((b) => (b.onclick = () => { lensKey = b.dataset.lens; value = ''; setUrl(); start(); }));
+    if (L.special) { franchises(app.querySelector('#franchises'), view); return; }
+    const pick = app.querySelector('#pick');
+    if (pick) pick.onchange = () => { value = pick.value; setUrl(); start(); };
+    app.querySelector('#hideSeen').onchange = (e) => { hideSeen = e.target.checked; try { localStorage.setItem('hideSeen', hideSeen ? '1' : '0'); } catch {} paint(); maybeMore(); };
+    paintTrack();
+    app.querySelector('#prog').dataset.what = what;
+    io.observe(app.querySelector('#more'));
+  };
+
+  const paintTrack = () => {
+    const box = app.querySelector('#trackBox');
+    const t = lens().track;
+    if (!box || !t) return;
+    const id = db.collectionId('top', t.ref);
+    box.innerHTML = db.isTracked(id)
+      ? `<p class="small"><a href="#/library/collections">✓ Tracking ${esc(t.name)} in Collections</a></p>`
+      : `<p class="small"><button type="button" class="btn" id="trackTop">Track ${esc(t.name)} in Collections</button></p>`;
+    const b = box.querySelector('#trackTop');
+    if (b) b.onclick = () => { db.track({ type: 'top', ref: t.ref, name: t.name }); toast(`Tracking ${t.name}`); paintTrack(); };
+  };
+
+  const shown = () => (hideSeen ? items.filter((it) => !isSeen(keyOf(it))) : items);
+
+  const paint = () => {
+    const grid = app.querySelector('#grid');
+    if (!grid) return;
+    const list = shown();
+    grid.innerHTML = list.length ? seenGrid(list) : items.length ? '<p class="muted center">You have seen everything loaded so far. Nice!</p>' : '';
+    paintProgress();
+    paintMore();
+  };
+
+  const paintProgress = () => {
+    const prog = app.querySelector('#prog');
+    if (prog && items.length) prog.innerHTML = progressLine(items, prog.dataset.what || 'shown');
+  };
+
+  const paintMore = () => {
+    const more = app.querySelector('#more');
+    if (!more) return;
+    more.innerHTML = loading ? '<p class="muted">Loading…</p>' : page < totalPages ? '<button type="button" class="btn" id="moreBtn">Load more</button>' : items.length ? '<p class="muted small">That is the whole list.</p>' : '';
+    const b = more.querySelector('#moreBtn');
+    if (b) b.onclick = load;
+  };
+
+  const load = async () => {
+    if (loading || page >= totalPages) return;
+    const mine = seq;
+    loading = true; paintMore();
+    try {
+      const r = await lens().fetch(val(), page + 1);
+      if (mine !== seq || view.dead) return;
+      page = r.page; totalPages = r.totalPages;
+      const have = new Set(items.map(keyOf));
+      items.push(...r.results.filter((x) => !have.has(keyOf(x)) && (x.kind === 'tv' || released(x) || !x.releaseDate)));
+      loading = false;
+      paint();
+      maybeMore();
+    } catch (e) {
+      loading = false;
+      if (mine !== seq || view.dead) return;
+      const grid = app.querySelector('#grid');
+      if (grid && !items.length) grid.innerHTML = errorText(e);
+      paintMore();
+    }
+  };
+
+  // With "hide seen" on, keep loading until there is something to tap.
+  const maybeMore = () => { if (hideSeen && shown().length < 12 && page < totalPages && page < 15) load(); };
+
+  const start = () => {
+    seq++;
+    items = []; page = 0; totalPages = 1; loading = false;
+    shell();
+    if (!lens().special && tmdb.hasKey()) load();
+  };
+
+  // Load the next page when the bottom comes into view.
+  const io = new IntersectionObserver((entries) => {
+    if (view.dead) { io.disconnect(); return; }
+    if (entries.some((x) => x.isIntersecting) && items.length) load();
+  }, { rootMargin: '400px' });
+
+  bindGrid(app, () => items, view);
+  view.refresh = () => {
+    const grid = app.querySelector('#grid');
+    if (!grid) return;
+    if (hideSeen) { paintProgress(); paintGrid(app, items); return; } // keep tapped ones in place until the next load
+    paintGrid(app, items);
+    paintProgress();
+  };
+  start();
+}
+
+// ---- Franchises ---------------------------------------------------------------
+
+function myFranchises() {
+  const s = db.getState();
+  const map = new Map();
+  for (const id of db.watchedIds()) {
+    const c = s.movies[id]?.collection;
+    if (!c) continue;
+    const cur = map.get(c.id) || { id: c.id, name: c.name, seen: 0 };
+    cur.seen++;
+    map.set(c.id, cur);
+  }
+  return [...map.values()].sort((a, b) => b.seen - a.seen || a.name.localeCompare(b.name));
+}
+
+function franchises(box, view) {
+  const mine = myFranchises();
+  box.innerHTML = `
+    <form class="searchbar" id="collSearch" role="search"><input type="search" name="q" placeholder="Find a franchise or series, like Alien or Ghibli" aria-label="Find a franchise" autocomplete="off"></form>
+    <div id="collResults"></div>
+    ${mine.length ? `<section><h2>Yours so far</h2><ul class="coll-list">${mine.map((c) => `<li><a href="#/collection/${c.id}"><b>${esc(c.name)}</b><span class="muted small">${plural(c.seen, 'film')} seen${collTotal(`franchise:${c.id}`) ? ` of ${collTotal(`franchise:${c.id}`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}
+    <section><h2>Popular series</h2><div class="filter-row">${FRANCHISES.map((n) => `<button type="button" class="chip" data-fr="${esc(n)}">${esc(n)}</button>`).join('')}</div></section>`;
+  const out = box.querySelector('#collResults');
+  const find = async (q, open = false) => {
+    out.innerHTML = '<p class="muted">Searching…</p>';
+    try {
+      const r = await tmdb.searchCollections(q);
+      if (view.dead) return;
+      if (open && r[0]) { location.hash = `#/collection/${r[0].id}`; return; }
+      out.innerHTML = r.length ? `<ul class="results">${r.slice(0, 12).map((c) => `<li class="result"><a class="result-main" href="#/collection/${c.id}">${poster(c.posterPath, c.name, 'w154', 'poster thumb')}<span class="result-text"><b>${esc(c.name)}</b></span></a></li>`).join('')}</ul>` : `<p class="muted">No franchise found for “${esc(q)}”.</p>`;
+    } catch (e) { out.innerHTML = errorText(e); }
+  };
+  box.querySelector('#collSearch').addEventListener('submit', (e) => { e.preventDefault(); const q = new FormData(e.target).get('q').trim(); if (q) find(q); });
+  box.querySelectorAll('[data-fr]').forEach((b) => (b.onclick = () => find(b.dataset.fr, true)));
+}
+
+// ---- Cached member lists for collections (on this device only) -----------------
+
+const CACHE_DAYS = 7;
+function collCache(id) {
+  try {
+    const v = JSON.parse(localStorage.getItem(`coll:${id}`) || 'null');
+    return v;
+  } catch { return null; }
+}
+function setCollCache(id, v) { try { localStorage.setItem(`coll:${id}`, JSON.stringify({ ...v, at: Date.now() })); } catch {} }
+const collTotal = (id) => collCache(id)?.keys?.length || 0;
+
+function personList(p, role, kind) {
+  const t = today();
+  const crew = kind === 'movie' ? p.movieCrew : p.tvCrew;
+  const cast = kind === 'movie' ? p.movieCast : p.tvCast;
+  const SELF = /\b(self|himself|herself|themselves|narrator \(voice\)|host)\b/i;
+  const SKIP_TV = [10767, 10763, 10764]; // talk, news, reality
+  let arr = role === 'directing'
+    ? crew.filter((c) => c.job === 'Director' || (kind === 'tv' && c.job === 'Creator'))
+    : role === 'writing' ? crew.filter((c) => c.department === 'Writing')
+    : cast.filter((c) => !SELF.test(c.character || '') && !c.genreIds.includes(99) && !(kind === 'tv' && c.genreIds.some((g) => SKIP_TV.includes(g))));
+  const seen = new Map();
+  for (const c of arr) if (!seen.has(c.id)) seen.set(c.id, c);
+  arr = [...seen.values()];
+  const out = arr.filter((c) => c.releaseDate && c.releaseDate <= t).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+  const upcoming = arr.filter((c) => !c.releaseDate || c.releaseDate > t).sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999'));
+  return { all: out, upcoming };
+}
+
+// Titles most people would count: enough votes on TMDB, or ones you've seen.
+const major = (list) => list.filter((c) => c.votes >= 15 || isSeen(keyOf(c)));
+
+async function membersOf(c, { force = false } = {}) {
+  const cached = collCache(c.id);
+  if (cached && !force && Date.now() - cached.at < CACHE_DAYS * 864e5) return cached;
+  let keys = [], posterPath = null, name = c.name;
+  if (c.type === 'franchise') {
+    const r = await tmdb.collection(c.ref);
+    keys = r.parts.filter(released).map(keyOf);
+    posterPath = r.posterPath; name = r.name;
+  } else if (c.type === 'person') {
+    const p = await tmdb.person(c.ref);
+    keys = major(personList(p, c.role, 'movie').all).map(keyOf);
+    posterPath = p.profilePath; name = p.name;
+  } else if (c.type === 'top') {
+    const list = c.ref === 'shows' ? await tmdb.topList('tv', 100) : await tmdb.topList('movie', 250);
+    keys = list.map(keyOf);
+  }
+  const v = { keys, posterPath, name };
+  setCollCache(c.id, v);
+  return { ...v, at: Date.now() };
+}
+
+// ---- Collection (franchise) page -------------------------------------------------
+
+export function collectionView(view, id) {
+  const cid = db.collectionId('franchise', id);
+  let data = null;
+  const render = () => {
+    if (!data) { app.innerHTML = '<p class="muted center">Loading…</p>'; return; }
+    const parts = data.parts.filter((x) => released(x));
+    const later = data.parts.filter((x) => !released(x));
+    const backdrop = tmdb.img(data.backdropPath, 'w1280');
+    app.innerHTML = `<article class="movie">
+      <div class="hero" ${backdrop ? `style="--backdrop:url('${backdrop}')"` : ''}>
+        ${poster(data.posterPath, data.name, 'w342', 'poster big')}
+        <div class="hero-text"><h1>${esc(data.name)}</h1><p class="facts">${plural(parts.length, 'film')}${later.length ? ` · ${later.length} coming` : ''}</p></div>
+      </div>
+      <section class="panel">${progressLine(parts, 'films')}
+        <div class="row"><button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button></div></section>
+      ${seenGrid(parts)}
+      ${later.length ? `<section><h2>Coming</h2><ul class="grid">${later.map((x) => `<li><a href="#/movie/${x.id}">${poster(x.posterPath, x.title)}<span class="cell-meta small"><span class="cell-title">${esc(x.title)}</span><span class="muted">${x.releaseDate ? fmtDate(x.releaseDate) : 'No date yet'}</span></span></a></li>`).join('')}</ul></section>` : ''}
+      ${data.overview ? `<p class="overview-full">${esc(data.overview)}</p>` : ''}
+    </article>`;
+    app.querySelector('#trackBtn').onclick = () => {
+      if (db.isTracked(cid)) db.untrack(cid); else { db.track({ type: 'franchise', ref: id, name: data.name }); toast(`Tracking ${data.name}`); }
+    };
+    setCollCache(cid, { keys: parts.map(keyOf), posterPath: data.posterPath, name: data.name });
+  };
+  bindGrid(app, () => data?.parts || [], view);
+  view.refresh = render;
+  render();
+  tmdb.collection(id).then((d) => { if (view.dead) return; data = d; render(); }).catch((e) => { if (!view.dead) app.innerHTML = errorText(e); });
+}
+
+// ---- Person page ----------------------------------------------------------------
+
+export function personView(view, id, params) {
+  let p = null;
+  let role = params?.get('r') || '';
+  let kind = params?.get('k') === 'tv' ? 'tv' : 'movie';
+  let everything = params?.get('all') === '1';
+  let items = [];
+  const roleNames = { directing: 'Directing', acting: 'Acting', writing: 'Writing' };
+  const setUrl = () => history.replaceState(null, '', `#/person/${id}?${new URLSearchParams({ r: role, k: kind, ...(everything ? { all: '1' } : {}) })}`);
+
+  const render = () => {
+    if (!p) { app.innerHTML = '<p class="muted center">Loading…</p>'; return; }
+    const counts = {};
+    for (const r of Object.keys(roleNames)) counts[r] = personList(p, r, 'movie').all.length + personList(p, r, 'tv').all.length;
+    if (!role || !counts[role]) role = p.department === 'Directing' && counts.directing ? 'directing' : p.department === 'Writing' && counts.writing ? 'writing' : counts.acting ? 'acting' : counts.directing ? 'directing' : 'writing';
+    const lists = { movie: personList(p, role, 'movie'), tv: personList(p, role, 'tv') };
+    if (!lists[kind].all.length && lists[kind === 'movie' ? 'tv' : 'movie'].all.length) kind = kind === 'movie' ? 'tv' : 'movie';
+    const full = lists[kind].all;
+    items = everything ? full : major(full);
+    const hidden = full.length - items.length;
+    const cid = db.collectionId('person', id, role);
+    const life = [p.birthday ? `Born ${fmtDate(p.birthday)}` : '', p.deathday ? `died ${fmtDate(p.deathday)}` : '', p.placeOfBirth].filter(Boolean).join(' · ');
+    app.innerHTML = `<article class="person">
+      <div class="person-head">
+        ${p.profilePath ? `<img class="profile" src="${tmdb.img(p.profilePath, 'w185')}" alt="">` : '<div class="profile poster-blank"></div>'}
+        <div><h1>${esc(p.name)}</h1><p class="muted small">${esc(p.department)}${life ? ` · ${esc(life)}` : ''}</p></div>
+      </div>
+      ${Object.values(counts).filter(Boolean).length > 1 ? `<div class="tabs" role="tablist">${Object.entries(roleNames).filter(([r]) => counts[r]).map(([r, label]) => `<a role="tab" href="#/person/${id}?r=${r}&k=${kind}" class="${r === role ? 'sel' : ''}" aria-selected="${r === role}">${label} <span class="count">${counts[r]}</span></a>`).join('')}</div>` : ''}
+      <div class="filter-row">${['movie', 'tv'].filter((k) => lists[k].all.length).map((k) => `<a class="chip ${k === kind ? 'sel' : ''}" href="#/person/${id}?r=${role}&k=${k}">${k === 'movie' ? 'Movies' : 'Shows'} ${lists[k].all.length}</a>`).join('')}</div>
+      <section class="panel">${progressLine(items, kind === 'movie' ? 'films' : 'shows')}
+        <div class="row">
+          ${kind === 'movie' ? `<button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button>` : ''}
+          ${hidden > 0 || everything ? `<button type="button" class="btn" id="allBtn">${everything ? 'Only the well-known ones' : `Show all ${full.length} (incl. ${hidden} minor)`}</button>` : ''}
+        </div></section>
+      ${items.length ? seenGrid(items) : '<p class="muted">Nothing here.</p>'}
+      ${lists[kind].upcoming.length ? `<section><h2>Coming up</h2><ul class="grid">${lists[kind].upcoming.slice(0, 12).map((x) => `<li><a href="${linkFor(keyOf(x))}">${poster(x.posterPath, x.title)}<span class="cell-meta small"><span class="cell-title">${esc(x.title)}</span><span class="muted">${x.releaseDate ? fmtDate(x.releaseDate) : 'No date yet'}</span></span></a></li>`).join('')}</ul></section>` : ''}
+      ${p.biography ? `<details class="bio"><summary>Biography</summary><p class="overview-full">${esc(p.biography)}</p></details>` : ''}
+      <p class="muted small">Talk shows, documentaries and appearances as themselves are left out.</p>
+    </article>`;
+    const tb = app.querySelector('#trackBtn');
+    if (tb) tb.onclick = () => {
+      if (db.isTracked(cid)) db.untrack(cid);
+      else { db.track({ type: 'person', ref: id, role, name: `${p.name} (${roleNames[role].toLowerCase()})` }); toast(`Tracking ${p.name}`); }
+    };
+    const ab = app.querySelector('#allBtn');
+    if (ab) ab.onclick = () => { everything = !everything; setUrl(); render(); };
+    if (kind === 'movie') setCollCache(cid, { keys: major(full).map(keyOf), posterPath: p.profilePath, name: p.name });
+  };
+  bindGrid(app, () => items, view);
+  view.refresh = () => { if (!p) return; paintGrid(app, items); const prog = app.querySelector('.catch-progress'); if (prog) prog.outerHTML = progressLine(items, kind === 'movie' ? 'films' : 'shows'); };
+  render();
+  tmdb.person(id).then((d) => { if (view.dead) return; p = d; render(); }).catch((e) => { if (!view.dead) app.innerHTML = errorText(e); });
+}
+
+// ---- Collections tab (Library) -------------------------------------------------
+
+function progressOf(keys) {
+  let seen = 0;
+  for (const k of keys) if (isSeen(k)) seen++;
+  return { seen, total: keys.length };
+}
+
+const collHref = (c) => (c.type === 'franchise' ? `#/collection/${c.ref}` : c.type === 'person' ? `#/person/${c.ref}?r=${c.role}&k=movie` : c.ref === 'shows' ? '#/browse?k=tv&l=top' : '#/browse?k=movie&l=top');
+
+const tried = new Set(); // asked TMDB this session already
+
+export function collectionsBody(view) {
+  const tracked = db.trackedCollections();
+  const mine = myFranchises().filter((f) => !db.isTracked(db.collectionId('franchise', f.id)));
+  const people = stats.compute('all').directors.filter((d) => d.titles >= 2 && typeof d.key === 'number' && !db.isTracked(db.collectionId('person', d.key, 'directing'))).slice(0, 8);
+  const row = (c) => {
+    const cache = collCache(c.id);
+    const pr = cache ? progressOf(cache.keys) : null;
+    const pct = pr && pr.total ? Math.round((100 * pr.seen) / pr.total) : 0;
+    return `<li class="coll"><a href="${collHref(c)}">
+      ${cache?.posterPath ? `<img class="coll-img" src="${tmdb.img(cache.posterPath, 'w154')}" alt="" loading="lazy">` : `<span class="coll-img poster-blank">${c.type === 'top' ? '★' : ''}</span>`}
+      <span class="coll-text"><b>${esc(c.name)}</b>
+        ${pr ? `<span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${pr.seen.toLocaleString()} of ${pr.total.toLocaleString()} seen · ${pct}%${pr.seen >= pr.total && pr.total ? ' 🎉' : ''}</span>` : '<span class="muted small">Counting…</span>'}
+      </span></a>
+      <button type="button" class="link small" data-untrack="${esc(c.id)}" aria-label="Stop tracking ${esc(c.name)}">Remove</button></li>`;
+  };
+  const html = `
+    <p class="muted small">Franchises, directors, actors and top lists you're working through. Add more from any franchise or person page, or from Catch up.</p>
+    ${tracked.length ? `<ul class="coll-list tracked">${tracked.map(row).join('')}</ul>` : '<section class="empty-hero"><p>Nothing tracked yet. Track a franchise, a director, or the Top 250 to see your progress through it here.</p></section>'}
+    <div class="row add-colls">
+      ${!db.isTracked('top:movies') ? '<button type="button" class="btn" data-track-top="movies">+ Top 250 movies</button>' : ''}
+      ${!db.isTracked('top:shows') ? '<button type="button" class="btn" data-track-top="shows">+ Top 100 shows</button>' : ''}
+      <a class="btn" href="#/browse?l=series">+ Find a franchise</a>
+    </div>
+    ${mine.length ? `<section><h2>Franchises you've started</h2><ul class="coll-list">${mine.map((f) => `<li><a href="#/collection/${f.id}"><b>${esc(f.name)}</b><span class="muted small">${plural(f.seen, 'film')} seen${collTotal(`franchise:${f.id}`) ? ` of ${collTotal(`franchise:${f.id}`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}
+    ${people.length ? `<section><h2>Directors you keep coming back to</h2><ul class="coll-list">${people.map((d) => `<li><a href="#/person/${d.key}?r=directing&k=movie"><b>${esc(d.label)}</b><span class="muted small">${plural(d.titles, 'film')} seen${collTotal(`person:${d.key}:directing`) ? ` of ${collTotal(`person:${d.key}:directing`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}`;
+
+  const bind = (root, rerender) => {
+    root.querySelectorAll('[data-untrack]').forEach((b) => (b.onclick = () => {
+      const c = db.getState().collections[b.dataset.untrack];
+      db.untrack(b.dataset.untrack);
+      toast(`Stopped tracking ${c?.name || 'that'}`, () => db.track(c));
+    }));
+    root.querySelectorAll('[data-track-top]').forEach((b) => (b.onclick = () => {
+      const ref = b.dataset.trackTop;
+      db.track({ type: 'top', ref, name: ref === 'shows' ? 'Top 100 shows' : 'Top 250 movies' });
+    }));
+    // Fill in member lists that aren't known on this device yet.
+    const missing = tracked.filter((c) => { const x = collCache(c.id); return !tried.has(c.id) && (!x || Date.now() - x.at > CACHE_DAYS * 864e5); });
+    missing.forEach((c) => tried.add(c.id));
+    if (missing.length && tmdb.hasKey()) {
+      (async () => {
+        for (const c of missing) { try { await membersOf(c); } catch { break; } if (view.dead) return; }
+        if (!view.dead) rerender();
+      })();
+    }
+  };
+  return { html, bind };
+}
+
+// ---- Where to stream ---------------------------------------------------------------
+
+const logo = (p, size = 'w45') => (p.logo ? `<img class="prov-logo" src="${tmdb.img(p.logo, size)}" alt="${esc(p.name)}" title="${esc(p.name)}" loading="lazy">` : `<span class="prov-name">${esc(p.name)}</span>`);
+
+const REGION_NAMES = (() => { try { return new Intl.DisplayNames(undefined, { type: 'region' }); } catch { return null; } })();
+export const regionName = (r) => { try { return REGION_NAMES?.of(r) || r; } catch { return r; } };
+
+export function providersPanel(el, key) {
+  if (!el || !tmdb.hasKey()) { if (el) el.hidden = true; return; }
+  const paint = (v) => {
+    const none = !v.stream.length && !v.rent.length && !v.buy.length;
+    el.innerHTML = `<h2>Where to watch <span class="count">${esc(regionName(tmdb.getRegion()))}</span></h2>
+      ${none ? `<p class="muted small">Not on any streaming service in ${esc(regionName(tmdb.getRegion()))} right now.</p>` : ''}
+      ${v.stream.length ? `<div class="prov-row"><span class="label">Stream</span><span class="provs">${v.stream.map((p) => `<span class="prov">${logo(p)}<span>${esc(p.name)}</span></span>`).join('')}</span></div>` : ''}
+      ${v.rent.length ? `<div class="prov-row"><span class="label">Rent</span><span class="provs">${v.rent.slice(0, 6).map((p) => logo(p)).join('')}</span></div>` : ''}
+      ${v.buy.length ? `<div class="prov-row"><span class="label">Buy</span><span class="provs">${v.buy.slice(0, 6).map((p) => logo(p)).join('')}</span></div>` : ''}
+      <p class="muted small">Streaming data from JustWatch${v.link ? ` · <a href="${esc(v.link)}" target="_blank" rel="noopener">all options</a>` : ''}</p>`;
+    el.hidden = false;
+  };
+  const hit = tmdb.cachedProviders(key);
+  if (hit) { paint(hit); return; }
+  el.hidden = true;
+  tmdb.providers(key).then(paint).catch(() => { el.hidden = true; });
+}
+
+// Watchlist: which services have what, so you can pick tonight's watch.
+export async function watchlistProviders(ids, onDone) {
+  const out = new Map();
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const id = ids[i++];
+      try { out.set(id, await tmdb.providers(id)); } catch { /* offline or no key */ }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  onDone(out);
+}
+
+export function providerLogos(v, max = 3) {
+  if (!v?.stream?.length) return '';
+  return `<span class="prov-mini">${v.stream.slice(0, max).map((p) => logo(p)).join('')}${v.stream.length > max ? `<span class="muted small">+${v.stream.length - max}</span>` : ''}</span>`;
+}

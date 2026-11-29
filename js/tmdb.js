@@ -34,7 +34,7 @@ export async function searchAll(query, page = 1) {
   return {
     page: data.page,
     totalPages: data.total_pages,
-    results: (data.results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv').map((m) => (m.media_type === 'tv' ? {
+    results: (data.results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv' || r.media_type === 'person').map((m) => (m.media_type === 'person' ? personResult(m) : m.media_type === 'tv' ? {
       kind: 'tv',
       id: m.id,
       title: m.name,
@@ -56,6 +56,15 @@ export async function searchAll(query, page = 1) {
       popularity: m.popularity,
     })),
   };
+}
+
+function personResult(p) {
+  return { kind: 'person', id: p.id, title: p.name, profilePath: p.profile_path, department: p.known_for_department || '', knownFor: (p.known_for || []).map((k) => k.title || k.name).filter(Boolean).slice(0, 3), popularity: p.popularity };
+}
+
+export async function searchPeople(query, page = 1) {
+  const data = await get('/search/person', { query, page, include_adult: 'false' });
+  return (data.results || []).map(personResult);
 }
 
 export async function searchShows(query, page = 1) {
@@ -106,6 +115,7 @@ export async function details(id) {
     backdropPath: m.backdrop_path,
     imdbId: m.imdb_id || null,
     tmdbRating: m.vote_average,
+    collection: m.belongs_to_collection ? { id: m.belongs_to_collection.id, name: m.belongs_to_collection.name } : null,
     fetchedAt: new Date().toISOString(),
   };
   detailCache.set(id, snap);
@@ -169,4 +179,150 @@ export async function season(id, n) {
   const out = { n: Number(n), name: s.name, episodes: eps, runtime: rts.length ? Math.round(rts.reduce((a, b) => a + b, 0) / rts.length) : 0 };
   seasonCache.set(k, out);
   return out;
+}
+
+// ---- Browse lists (catch-up) -------------------------------------------------
+
+export const MOVIE_GENRES = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Science Fiction', 53: 'Thriller', 10752: 'War', 37: 'Western' };
+export const TV_GENRES = { 10759: 'Action & Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 10762: 'Kids', 9648: 'Mystery', 10764: 'Reality', 10765: 'Sci-Fi & Fantasy', 10768: 'War & Politics', 37: 'Western' };
+
+// Any TMDB list item (movie or show), in one shape.
+export function item(m, kind = m.media_type || 'movie') {
+  const tv = kind === 'tv';
+  const genres = tv ? TV_GENRES : MOVIE_GENRES;
+  return {
+    kind,
+    id: m.id,
+    title: tv ? m.name : m.title,
+    originalTitle: tv ? m.original_name : m.original_title,
+    year: ((tv ? m.first_air_date : m.release_date) || '').slice(0, 4),
+    releaseDate: (tv ? m.first_air_date : m.release_date) || null,
+    posterPath: m.poster_path,
+    originalLanguage: m.original_language,
+    genres: (m.genre_ids || []).map((g) => genres[g]).filter(Boolean),
+    genreIds: m.genre_ids || [],
+    votes: m.vote_count || 0,
+    popularity: m.popularity || 0,
+  };
+}
+
+async function list(path, params, kind, page) {
+  const data = await get(path, { include_adult: 'false', page, ...params });
+  return { page: data.page || page, totalPages: Math.min(data.total_pages || 1, 500), results: (data.results || []).map((m) => item(m, kind)) };
+}
+
+// kind "movie" or "tv". Sorting by number of votes finds the films most
+// people have actually seen, which is what catching up needs.
+export function discover(kind, { year, from, to, genre, lang, sort = 'vote_count.desc', minVotes } = {}, page = 1) {
+  const p = { sort_by: sort };
+  if (kind === 'movie') {
+    if (year) p.primary_release_year = year;
+    if (from) p['primary_release_date.gte'] = from;
+    if (to) p['primary_release_date.lte'] = to;
+  } else {
+    if (year) p.first_air_date_year = year;
+    if (from) p['first_air_date.gte'] = from;
+    if (to) p['first_air_date.lte'] = to;
+  }
+  if (genre) p.with_genres = genre;
+  if (lang) p.with_original_language = lang;
+  if (minVotes) p['vote_count.gte'] = minVotes;
+  return list(`/discover/${kind}`, p, kind, page);
+}
+
+export const topRated = (kind, page = 1) => list(`/${kind}/top_rated`, {}, kind, page);
+export const popular = (kind, page = 1) => list(`/${kind}/popular`, {}, kind, page);
+
+// The first n titles of a top list, for tracking progress through it.
+export async function topList(kind, n) {
+  const pages = Math.ceil(n / 20);
+  const out = [];
+  for (let p = 1; p <= pages; p++) {
+    const r = await topRated(kind, p);
+    out.push(...r.results);
+    if (p >= r.totalPages) break;
+  }
+  return out.slice(0, n);
+}
+
+// ---- Franchises (TMDB collections) ---------------------------------------------
+
+export async function searchCollections(query) {
+  const data = await get('/search/collection', { query, include_adult: 'false' });
+  return (data.results || []).map((c) => ({ id: c.id, name: c.name, posterPath: c.poster_path }));
+}
+
+const collCache = new Map();
+export async function collection(id) {
+  if (collCache.has(String(id))) return collCache.get(String(id));
+  const c = await get(`/collection/${id}`);
+  const out = {
+    id: c.id,
+    name: c.name,
+    overview: c.overview,
+    posterPath: c.poster_path,
+    backdropPath: c.backdrop_path,
+    parts: (c.parts || []).map((m) => item(m, 'movie')).sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999')),
+  };
+  collCache.set(String(id), out);
+  return out;
+}
+
+// ---- People ------------------------------------------------------------------
+
+const personCache = new Map();
+export async function person(id) {
+  if (personCache.has(String(id))) return personCache.get(String(id));
+  const p = await get(`/person/${id}`, { append_to_response: 'movie_credits,tv_credits' });
+  const credits = (arr, kind) => (arr || []).map((c) => ({ ...item(c, kind), character: c.character || '', job: c.job || '', department: c.department || '', episodes: c.episode_count || 0 }));
+  const out = {
+    id: p.id,
+    name: p.name,
+    profilePath: p.profile_path,
+    department: p.known_for_department || '',
+    birthday: p.birthday || null,
+    deathday: p.deathday || null,
+    placeOfBirth: p.place_of_birth || '',
+    biography: p.biography || '',
+    movieCast: credits(p.movie_credits?.cast, 'movie'),
+    movieCrew: credits(p.movie_credits?.crew, 'movie'),
+    tvCast: credits(p.tv_credits?.cast, 'tv'),
+    tvCrew: credits(p.tv_credits?.crew, 'tv'),
+  };
+  personCache.set(String(id), out);
+  return out;
+}
+
+// ---- Where to stream ------------------------------------------------------------
+// From TMDB, who get it from JustWatch. Kept on this device for a day.
+
+const REGION_KEY = 'region';
+export function getRegion() { try { return localStorage.getItem(REGION_KEY) || 'NO'; } catch { return 'NO'; } }
+export function setRegion(r) { try { localStorage.setItem(REGION_KEY, (r || 'NO').toUpperCase()); } catch {} }
+
+const provMem = new Map();
+export function cachedProviders(key) {
+  const k = `prov:${getRegion()}:${key}`;
+  if (provMem.has(k)) return provMem.get(k);
+  try {
+    const v = JSON.parse(localStorage.getItem(k) || 'null');
+    if (v && Date.now() - v.at < 864e5) { provMem.set(k, v); return v; }
+  } catch {}
+  return null;
+}
+
+// key is "123" for a movie or "tv:123" for a show.
+export async function providers(key) {
+  const hit = cachedProviders(key);
+  if (hit) return hit;
+  const tv = String(key).startsWith('tv:');
+  const id = String(key).replace(/^tv:/, '');
+  const data = await get(`/${tv ? 'tv' : 'movie'}/${id}/watch/providers`);
+  const r = data.results?.[getRegion()] || {};
+  const pick = (arr) => (arr || []).sort((a, b) => (a.display_priority ?? 99) - (b.display_priority ?? 99)).map((p) => ({ id: p.provider_id, name: p.provider_name, logo: p.logo_path }));
+  const v = { at: Date.now(), link: r.link || '', stream: [...pick(r.flatrate), ...pick(r.free), ...pick(r.ads)].filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i), rent: pick(r.rent), buy: pick(r.buy) };
+  const k = `prov:${getRegion()}:${key}`;
+  provMem.set(k, v);
+  try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+  return v;
 }

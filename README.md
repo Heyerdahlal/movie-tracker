@@ -37,6 +37,30 @@ streaks, day of week, genres, languages, decades, directors, actors, rating
 spread, most episodes, most rewatched, highest rated, milestones, and a
 year in review (`#/review/2026`). Undated "seen" items count in all time only.
 
+## Catching up, people and collections
+
+- **Catch up** (`#/browse`, also on Home and Search): the most watched films
+  and shows of all time, by year, decade, genre, language, top rated, anime and
+  K-dramas, and franchises. Every poster has a **Seen** button, and "Hide what
+  I've seen" leaves only what's left.
+- **People**: tap a director, creator or cast name for their films with
+  "You've seen 7 of 23". Minor credits, talk shows and appearances as
+  themselves are left out (a button shows everything).
+- **Collections** (Library → Collections): track franchises, directors,
+  actors, the Top 250 movies or Top 100 shows and see progress bars.
+- **Lists** (Library → Lists): tags and custom lists, added from any title.
+
+## Where, with whom, goals, streaming and alerts
+
+- A dated watch can say where (cinema, home, friend's place...), what on
+  (Netflix, Blu-ray...) and who with. Stats and the year in review count it.
+- **Goals**: films, episodes and hours per year, with a pace marker.
+- **Where to watch**: streaming, rent and buy options in Norway (changeable in
+  Settings), on title pages and the watchlist, from JustWatch via TMDB.
+- **New for you**: once a day the app checks every show you've logged, on the
+  watchlist or not, and flags new seasons and episodes that aired since you
+  last logged it (`js/alerts.js`).
+
 ## Your data
 
 The log is one JSON document (see the top of `js/db.js` for the model). The

@@ -157,6 +157,27 @@ export function compute(period = 'all', today = new Date()) {
     if (ev.kind === 'tv') day.episodes += ev.plays; else day.movies++;
     byDay.set(ev.date, day);
   }
+  // Where, on what, and with whom (only diary entries that have the detail).
+  const places = new Map(), services = new Map(), people = new Map();
+  let withDetail = 0, cinemaVisits = 0, social = 0;
+  const ctxBump = (map, k, ev) => {
+    const cur = map.get(k) || { key: k, label: k, entries: 0, minutes: 0, titles: 0, keys: new Set() };
+    cur.entries++; cur.minutes += ev.minutes;
+    if (!cur.keys.has(ev.key)) { cur.keys.add(ev.key); cur.titles++; }
+    map.set(k, cur);
+  };
+  for (const ev of events) {
+    const w = ev.w;
+    if (!w.where && !w.service && !w.with?.length) continue;
+    withDetail++;
+    if (w.where) ctxBump(places, w.where, ev);
+    if (w.where === 'cinema') cinemaVisits++;
+    if (w.service) ctxBump(services, w.service, ev);
+    if (w.with?.length) social++;
+    for (const n of w.with || []) ctxBump(people, n, ev);
+  }
+  const ctxTop = (map, n = 10) => [...map.values()].map(({ keys, ...x }) => x).sort((a, b) => b.entries - a.entries || b.minutes - a.minutes).slice(0, n);
+
   const busiestDay = [...byDay.values()].sort((a, b) => b.minutes - a.minutes || b.movies + b.episodes - a.movies - a.episodes)[0] || null;
   const busiestMonth = all ? null : [...byMonth].sort((a, b) => b.movie + b.tv - a.movie - a.tv)[0];
 
@@ -217,6 +238,7 @@ export function compute(period = 'all', today = new Date()) {
     byWeekday,
     busiestDay,
     busiestMonth,
+    context: { withDetail, cinemaVisits, social, places: ctxTop(places), services: ctxTop(services), people: ctxTop(people, 12) },
     streak: st,
     genres: top(genres, 12),
     decades: [...decades.values()].sort((a, b) => a.key - b.key),
@@ -230,5 +252,31 @@ export function compute(period = 'all', today = new Date()) {
     topRated,
     first: datedSorted[0] || null,
     last: datedSorted[datedSorted.length - 1] || null,
+  };
+}
+
+// Progress toward a year's goals: dated diary entries only, since things marked
+// seen with no date weren't necessarily watched that year.
+export function goalProgress(year, today = new Date()) {
+  const goal = db.getGoal(year);
+  if (!goal) return null;
+  const r = compute(String(year), today);
+  const y = Number(year);
+  const start = new Date(y, 0, 1), end = new Date(y + 1, 0, 1);
+  const frac = today < start ? 0 : today >= end ? 1 : (today - start) / (end - start);
+  const weeksLeft = Math.max(0, (end - today) / (7 * 864e5));
+  const row = (target, done, what) => {
+    if (!target) return null;
+    const expected = target * frac;
+    return { what, target, done, pct: Math.min(1, done / target), expected, ahead: Math.round(done - expected), perWeek: weeksLeft > 0.5 ? Math.max(0, (target - done) / weeksLeft) : null, reached: done >= target };
+  };
+  return {
+    year: String(year),
+    frac,
+    rows: [
+      row(goal.films, r.totals.movieViews, 'films'),
+      row(goal.episodes, r.totals.episodes, 'episodes'),
+      row(goal.hours, Math.floor(r.totals.minutes / 60), 'hours'),
+    ].filter(Boolean),
   };
 }
