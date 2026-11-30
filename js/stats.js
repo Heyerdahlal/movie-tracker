@@ -39,7 +39,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const dayStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const addDays = (s, k) => { const [y, m, d] = s.split('-').map(Number); return dayStr(new Date(y, m - 1, d + k)); };
 
-function streaks(dates, today) {
+export function streaks(dates, today) {
   const days = [...new Set(dates)].sort();
   let best = { length: 0, start: null, end: null };
   let runStart = null, prev = null, len = 0;

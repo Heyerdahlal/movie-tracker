@@ -126,10 +126,10 @@ export async function refresh({ force = false } = {}) {
 }
 
 // Movies saved quickly from a browse list, and older copies made before
-// franchises were recorded, get their full details. A few dozen per run.
+// franchises and badge keywords were recorded, get their full details. A few dozen per run.
 export async function fillMovies(limit = 60) {
   const s = db.getState();
-  const want = Object.keys(s.library).filter((id) => !db.isTv(id) && (!s.movies[id] || s.movies[id].partial || s.movies[id].collection === undefined));
+  const want = Object.keys(s.library).filter((id) => !db.isTv(id) && (!s.movies[id] || s.movies[id].partial || s.movies[id].collection === undefined || s.movies[id].kw === undefined));
   for (const id of want.slice(0, limit)) {
     try { db.saveMovie(await tmdb.details(id)); } catch (e) { if (e.message === 'BAD_KEY' || e.message === 'NO_KEY') break; }
   }

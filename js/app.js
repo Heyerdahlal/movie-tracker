@@ -6,6 +6,8 @@ import * as ctx from './context.js';
 import * as browseUi from './browse.js';
 import * as lists from './lists.js';
 import * as alerts from './alerts.js';
+import * as themes from './themes.js';
+import * as badges from './badges.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow } from './ui.js';
 
 
@@ -19,11 +21,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   window.scrollTo(0, 0);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, list: lists.listView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -114,7 +116,8 @@ function home(view) {
       ${goalPanel(year, { compact: true })}
       <nav class="quick" aria-label="More ways to log">
         <a href="#/browse"><b>Catch up</b><span>Tap through the biggest films and shows</span></a>
-        <a href="#/library/collections"><b>Collections</b><span>Franchises, directors, top lists</span></a>
+        <a href="#/library/collections"><b>Collections</b><span>Franchises, themes, top lists</span></a>
+        <a href="#/badges"><b>Badges</b><span>${badges.summaryLine()}</span></a>
         <a href="#/library/lists"><b>Lists</b><span>${db.allLists().length ? plural(db.allLists().length, 'list') : 'Favourites and more'}</span></a>
         ${db.getGoal(year) ? '' : `<button type="button" data-goal="${year}"><b>Set a ${year} goal</b><span>Like 100 films this year</span></button>`}
       </nav>
@@ -409,7 +412,7 @@ function movie(view, id) {
     m = snap;
     // Refresh the stored copy now and then, not on every visit (each save syncs).
     const stored = db.getMovie(id);
-    if (db.getEntry(id) && (!stored || stored.partial || stored.collection === undefined || Date.now() - Date.parse(stored.fetchedAt || 0) > 30 * 864e5)) db.saveMovie(snap);
+    if (db.getEntry(id) && (!stored || stored.partial || stored.collection === undefined || stored.kw === undefined || Date.now() - Date.parse(stored.fetchedAt || 0) > 30 * 864e5)) db.saveMovie(snap);
     shell();
   }).catch((e) => {
     if (current !== view) return;
@@ -1114,7 +1117,7 @@ function statsView(view, _, params) {
     const timeRows = r.all ? r.byYear : r.byMonth;
     app.innerHTML = `<h1>Stats</h1>
       ${periodChips(period)}
-      ${!r.all ? `<a class="review-link" href="#/review/${period}">✨ Your ${period} in review</a>` : ''}
+      ${!r.all ? `<a class="review-link" href="#/review/${period}">✨ Your ${period} in review</a>` : `<a class="review-link" href="#/badges">🏅 Badges · ${badges.summaryLine()}</a>`}
       ${empty ? `<section class="empty-hero"><p>${r.all ? 'Log a movie or an episode and your numbers start here.' : `Nothing logged with a date in ${period} yet.`}</p></section>` : `
       <section class="hero-stats">
         <div class="big-num"><b>${fmtHours(t.minutes)}</b><span>hours watched${r.all ? '' : ` in ${period}`}</span></div>
@@ -1460,6 +1463,7 @@ setTimeout(() => alerts.refresh(), 1500);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') alerts.refresh(); });
 db.onChange(() => alerts.badge());
 alerts.badge();
+badges.start();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -105,11 +105,18 @@ export async function search(query, page = 1) {
 
 const detailCache = new Map();
 
+// Only the TMDB keywords that badges look at are kept, so the synced log
+// stays small. A snapshot without kw is fetched again in the background.
+const BADGE_KW = /superhero|zombie|time travel|cult film|christmas|based on (novel|book|comic|manga|true story|video game)|heist|vampire|dinosaur|kaiju|giant monster|martial arts|dystopia|serial killer|found footage|slasher|artificial intelligence|robot|samurai|^spy$|musical/;
+function badgeKeywords(list) {
+  return [...new Set((list || []).map((k) => String(k.name || '').toLowerCase()).filter((n) => BADGE_KW.test(n)))];
+}
+
 // Full details, shaped into the snapshot we store with the library.
 // Everything version 2 stats need is captured here.
 export async function details(id) {
   if (detailCache.has(id)) return detailCache.get(id);
-  const m = await get(`/movie/${id}`, { append_to_response: 'credits' });
+  const m = await get(`/movie/${id}`, { append_to_response: 'credits,keywords' });
   const crew = m.credits?.crew || [];
   const snap = {
     id: m.id,
@@ -131,6 +138,8 @@ export async function details(id) {
     imdbId: m.imdb_id || null,
     tmdbRating: m.vote_average,
     collection: m.belongs_to_collection ? { id: m.belongs_to_collection.id, name: m.belongs_to_collection.name } : null,
+    companies: (m.production_companies || []).slice(0, 5).map((c) => c.name),
+    kw: badgeKeywords(m.keywords?.keywords),
     fetchedAt: new Date().toISOString(),
   };
   detailCache.set(id, snap);
@@ -228,7 +237,7 @@ async function list(path, params, kind, page) {
 
 // kind "movie" or "tv". Sorting by number of votes finds the films most
 // people have actually seen, which is what catching up needs.
-export function discover(kind, { year, from, to, genre, lang, sort = 'vote_count.desc', minVotes } = {}, page = 1) {
+export function discover(kind, { year, from, to, genre, lang, keywords, companies, sort = 'vote_count.desc', minVotes } = {}, page = 1) {
   const p = { sort_by: sort };
   if (kind === 'movie') {
     if (year) p.primary_release_year = year;
@@ -242,6 +251,8 @@ export function discover(kind, { year, from, to, genre, lang, sort = 'vote_count
   if (genre) p.with_genres = genre;
   if (lang) p.with_original_language = lang;
   if (minVotes) p['vote_count.gte'] = minVotes;
+  if (keywords) p.with_keywords = keywords;
+  if (companies) p.with_companies = companies;
   return list(`/discover/${kind}`, p, kind, page);
 }
 
@@ -258,6 +269,29 @@ export async function topList(kind, n) {
     if (p >= r.totalPages) break;
   }
   return out.slice(0, n);
+}
+
+// ---- Names to TMDB ids (for themed collections) -------------------------------
+
+const pickByName = (results, name) => results.find((r) => (r.name || '').toLowerCase() === name.toLowerCase()) || results[0] || null;
+export async function keywordId(name) {
+  const data = await get('/search/keyword', { query: name });
+  return pickByName(data.results || [], name)?.id || null;
+}
+export async function companyId(name) {
+  const data = await get('/search/company', { query: name });
+  return pickByName(data.results || [], name)?.id || null;
+}
+export async function personId(name) {
+  const data = await get('/search/person', { query: name, include_adult: 'false' });
+  return pickByName(data.results || [], name)?.id || null;
+}
+// A title from a fixed list, like a Best Picture winner, matched by name and year.
+export async function findMovie(title, year) {
+  const data = await get('/search/movie', { query: title, include_adult: 'false' });
+  const r = (data.results || []).map((m) => item(m, 'movie'));
+  const near = (x) => Math.abs(Number(x.year) - year) <= 1;
+  return r.find((x) => near(x) && x.title.toLowerCase() === title.toLowerCase()) || r.find(near) || r[0] || null;
 }
 
 // ---- Franchises (TMDB collections) ---------------------------------------------
