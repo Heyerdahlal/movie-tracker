@@ -83,8 +83,10 @@ have what they need, even offline.
 ## TMDB key
 
 Create a free account at themoviedb.org, then copy the API Read Access Token
-from Settings → API and paste it into the app's Settings. It is kept only in
-the browser's localStorage, never in this repository.
+from Settings → API and paste it into the app's Settings. It is kept in the
+browser's localStorage, never in this repository. When sync is on, it is also
+saved as `settings.json` in your private storage repository, next to the log,
+so a new device only needs the sync code. The most recently saved key wins.
 
 ## Run locally
 

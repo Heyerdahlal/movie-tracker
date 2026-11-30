@@ -1,13 +1,28 @@
-// Thin TMDB client. The key is entered once in Settings and kept only on
-// this device (localStorage). It accepts either the v3 "API Key" or the
-// longer v4 "API Read Access Token".
+// Thin TMDB client. The key is entered once in Settings and kept on this
+// device (localStorage). When sync is on, sync.js also saves it next to your
+// log in your private storage repository, so other devices get it without
+// pasting. It accepts either the v3 "API Key" or the longer v4
+// "API Read Access Token".
 
 const API = 'https://api.themoviedb.org/3';
 const IMG = 'https://image.tmdb.org/t/p';
 const KEY_STORAGE = 'tmdbKey';
+const KEY_AT = 'tmdbKeyAt'; // when the key was last saved or removed, so the newest one wins across devices
 
 export function getKey() { try { return localStorage.getItem(KEY_STORAGE) || ''; } catch { return ''; } }
-export function setKey(k) { localStorage.setItem(KEY_STORAGE, (k || '').trim()); }
+export function getKeyAt() { try { return localStorage.getItem(KEY_AT) || ''; } catch { return ''; } }
+function store(k, at) {
+  try {
+    k ? localStorage.setItem(KEY_STORAGE, k) : localStorage.removeItem(KEY_STORAGE);
+    at ? localStorage.setItem(KEY_AT, at) : localStorage.removeItem(KEY_AT);
+  } catch {}
+}
+// Saved by you in Settings.
+export function setKey(k) { store((k || '').trim(), new Date().toISOString()); }
+// Arrived from another device through sync.
+export function setKeyFromSync(k, at) { store((k || '').trim(), at || ''); }
+// Date a key that was saved before it synced, without changing the key.
+export function stampKey(at) { if (!getKeyAt()) store(getKey(), at); }
 export function hasKey() { return !!getKey(); }
 
 export function img(path, size = 'w342') { return path ? `${IMG}/${size}${path}` : ''; }

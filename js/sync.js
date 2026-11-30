@@ -9,9 +9,13 @@
 // things, the copies are merged (see merge() in db.js).
 
 import * as db from './db.js';
+import * as tmdb from './tmdb.js';
 
 const API = 'https://api.github.com';
 const FILE = 'reel-log.json';
+// App settings that should follow you too (for now, the TMDB key). Kept in its
+// own file so the log format and backup files stay exactly as they were.
+const SETTINGS_FILE = 'settings.json';
 export const DEFAULT_REPO_NAME = 'movie-tracker-data';
 
 const ls = {
@@ -124,6 +128,48 @@ async function push() {
   return true;
 }
 
+// Settings listeners hear when another device's settings arrived here.
+const settingsListeners = new Set();
+export function onSettings(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn); }
+
+// Make the TMDB key the same here and in the cloud. The most recently saved
+// key wins. A key saved before syncing existed has no date: it is uploaded
+// when the cloud has none, and replaced when the cloud has a dated one.
+async function syncSettings() {
+  const path = `/repos/${repoName()}/contents/${SETTINGS_FILE}`;
+  const res = await gh(path);
+  let remote = {};
+  let fileSha = null;
+  if (res.ok) {
+    const meta = await res.json();
+    fileSha = meta.sha;
+    try { remote = JSON.parse(fromBase64(meta.content || '')) || {}; } catch { remote = {}; }
+  } else if (res.status !== 404) throw explain(res);
+
+  const localKey = tmdb.getKey();
+  const localAt = tmdb.getKeyAt();
+  const remoteKey = typeof remote.tmdbKey === 'string' ? remote.tmdbKey : '';
+  const remoteAt = typeof remote.tmdbKeyAt === 'string' ? remote.tmdbKeyAt : '';
+  if (localKey === remoteKey && (localAt === remoteAt || !remoteAt)) return;
+
+  const remoteWins = remoteAt ? remoteAt > localAt || (!localAt && !!remoteKey) : !localKey;
+  if (remoteWins) {
+    const changed = localKey !== remoteKey;
+    tmdb.setKeyFromSync(remoteKey, remoteAt);
+    if (changed && remoteKey) settingsListeners.forEach((fn) => fn({ tmdbKey: true }));
+    return;
+  }
+  const at = localAt || new Date().toISOString();
+  const body = { ...remote, app: 'reel-log', tmdbKey: localKey, tmdbKeyAt: at };
+  const put = await gh(path, {
+    method: 'PUT',
+    body: { message: localKey ? 'Save TMDB key' : 'Remove TMDB key', content: toBase64(JSON.stringify(body, null, 2)), ...(fileSha ? { sha: fileSha } : {}) },
+  });
+  if (put.status === 409 || put.status === 422) return; // another device wrote first; next sync sorts it out
+  if (!put.ok) throw explain(put);
+  tmdb.stampKey(at);
+}
+
 let running = null;
 let again = false;
 
@@ -144,6 +190,8 @@ export function syncNow({ quick = false } = {}) {
         if (await push()) break;
         if (attempt === 3) throw new SyncError('busy', 'Could not save to GitHub just now. Will try again.');
       }
+      // Settings ride along on every full sync. A problem there never blocks the log.
+      if (!quick) { try { await syncSettings(); } catch (e) { console.warn('Settings sync:', e.message); } }
       setStatus('ok');
     } catch (e) {
       if (e.code === 'offline') setStatus('offline', 'Offline. Changes are saved on this device and will sync when you are back online.');
