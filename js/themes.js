@@ -8,29 +8,37 @@
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
+import * as MW from './must-watch.js';
 import { app, esc, toast, errorText } from './ui.js';
 import { seenGrid, bindGrid, paintGrid, progressLine, personList, major, setCollCache } from './browse.js';
 
-// kind: 'movie' (default) or 'tv'. n: how many titles make the collection.
+// kind: 'movie' (default), 'tv', or 'both' (person themes only).
+// n: how many titles make the collection.
 // q: discover filters. kw / company / person are names, looked up on TMDB.
-// titles: a fixed list of [title, year].
+//    A keyword must match its name exactly, so a theme never quietly uses a
+//    look-alike keyword (like "cult" for "cult film").
+// titles: a hand-picked list of [title, year]; only: keep the titles it passes.
+// complete: a person theme lists everything, not only the well-known titles.
 export const THEMES = [
-  // Cult classics
-  { id: 'cult', group: 'Cult classics', emoji: '🕯️', name: 'Cult classics', blurb: 'The midnight-movie canon', q: { kw: ['cult film'] }, n: 50 },
-  { id: 'cult-horror', group: 'Cult classics', emoji: '🩸', name: 'Cult horror', q: { kw: ['cult film'], genre: 27 } },
-  { id: 'cult-scifi', group: 'Cult classics', emoji: '🛸', name: 'Cult sci-fi', q: { kw: ['cult film'], genre: 878 } },
-  { id: 'cult-comedy', group: 'Cult classics', emoji: '🤪', name: 'Cult comedy', q: { kw: ['cult film'], genre: 35 } },
-  { id: 'cult-action', group: 'Cult classics', emoji: '💥', name: 'Cult action', q: { kw: ['cult film'], genre: 28 } },
-  { id: 'cult-fantasy', group: 'Cult classics', emoji: '🐉', name: 'Cult fantasy', q: { kw: ['cult film'], genre: 14 } },
-  { id: 'cult-crime', group: 'Cult classics', emoji: '🔫', name: 'Cult crime', q: { kw: ['cult film'], genre: 80 } },
+  // Must-watch lists (hand-picked titles, see must-watch.js)
+  { id: 'greats', group: 'Must-watch lists', emoji: '🎖️', name: 'The all-time greats', blurb: 'On nearly every best-ever list', titles: MW.GREATS },
+  { id: 'cult', group: 'Must-watch lists', emoji: '🕯️', name: 'Cult classics', blurb: 'Midnight movies and beloved oddities', titles: MW.CULT },
+  { id: 'cult-horror', group: 'Must-watch lists', emoji: '🩸', name: 'Cult horror', titles: MW.CULT, only: (x) => x.genreIds.includes(27) },
+  { id: 'cult-scifi', group: 'Must-watch lists', emoji: '🛸', name: 'Cult sci-fi', titles: MW.CULT, only: (x) => x.genreIds.includes(878) },
+  { id: 'cult-comedy', group: 'Must-watch lists', emoji: '🤪', name: 'Cult comedy', titles: MW.CULT, only: (x) => x.genreIds.includes(35) },
+  { id: 'cult-action', group: 'Must-watch lists', emoji: '💥', name: 'Cult action and crime', titles: MW.CULT, only: (x) => x.genreIds.includes(28) || x.genreIds.includes(80) },
+  { id: 'cult-fantasy', group: 'Must-watch lists', emoji: '🐉', name: 'Cult fantasy', titles: MW.CULT, only: (x) => x.genreIds.includes(14) },
+  { id: 'cult-anime', group: 'Must-watch lists', emoji: '🌸', name: 'Cult anime', titles: MW.CULT, only: (x) => x.genreIds.includes(16) && x.originalLanguage === 'ja' },
+  { id: 'horror-essentials', group: 'Must-watch lists', emoji: '👻', name: 'Horror essentials', titles: MW.HORROR },
+  { id: 'scifi-essentials', group: 'Must-watch lists', emoji: '🪐', name: 'Sci-fi essentials', titles: MW.SCIFI },
 
   // Page to screen
-  { id: 'stephen-king', group: 'Page to screen', emoji: '🎈', name: 'Stephen King adaptations', person: { name: 'Stephen King', role: 'writing' } },
-  { id: 'philip-k-dick', group: 'Page to screen', emoji: '🤖', name: 'Philip K. Dick adaptations', person: { name: 'Philip K. Dick', role: 'writing' } },
-  { id: 'agatha-christie', group: 'Page to screen', emoji: '🕵️', name: 'Agatha Christie mysteries', person: { name: 'Agatha Christie', role: 'writing' } },
-  { id: 'roald-dahl', group: 'Page to screen', emoji: '🍫', name: 'Roald Dahl adaptations', person: { name: 'Roald Dahl', role: 'writing' } },
-  { id: 'michael-crichton', group: 'Page to screen', emoji: '🦖', name: 'Michael Crichton adaptations', person: { name: 'Michael Crichton', role: 'writing' } },
-  { id: 'jane-austen', group: 'Page to screen', emoji: '💌', name: 'Jane Austen adaptations', person: { name: 'Jane Austen', role: 'writing' } },
+  { id: 'stephen-king', group: 'Page to screen', emoji: '🎈', name: 'Stephen King adaptations', blurb: 'Every film and series', kind: 'both', complete: true, person: { name: 'Stephen King', role: 'writing' } },
+  { id: 'philip-k-dick', group: 'Page to screen', emoji: '🤖', name: 'Philip K. Dick adaptations', kind: 'both', complete: true, person: { name: 'Philip K. Dick', role: 'writing' } },
+  { id: 'agatha-christie', group: 'Page to screen', emoji: '🕵️', name: 'Agatha Christie mysteries', kind: 'both', complete: true, person: { name: 'Agatha Christie', role: 'writing' } },
+  { id: 'roald-dahl', group: 'Page to screen', emoji: '🍫', name: 'Roald Dahl adaptations', kind: 'both', complete: true, person: { name: 'Roald Dahl', role: 'writing' } },
+  { id: 'michael-crichton', group: 'Page to screen', emoji: '🦖', name: 'Michael Crichton adaptations', kind: 'both', complete: true, person: { name: 'Michael Crichton', role: 'writing' } },
+  { id: 'jane-austen', group: 'Page to screen', emoji: '💌', name: 'Jane Austen adaptations', kind: 'both', complete: true, person: { name: 'Jane Austen', role: 'writing' } },
   { id: 'comics', group: 'Page to screen', emoji: '💬', name: 'Comic book movies', q: { kw: ['based on comic'] }, n: 50 },
   { id: 'manga', group: 'Page to screen', emoji: '📚', name: 'Manga to movie', q: { kw: ['based on manga'] } },
   { id: 'video-games', group: 'Page to screen', emoji: '🎮', name: 'Video game movies', q: { kw: ['based on video game'] }, n: 25 },
@@ -121,14 +129,42 @@ const keyOf = (it) => (it.kind === 'tv' ? db.showKey(it.id) : String(it.id));
 
 // Name lookups are cached on this device, since they never change.
 async function lookup(kind, name, fn) {
-  const k = `tmdbid:${kind}:${name.toLowerCase()}`;
+  const k = `tmdbid2:${kind}:${name.toLowerCase()}`;
   try { const v = localStorage.getItem(k); if (v) return Number(v); } catch {}
   const id = await fn(name);
   if (id) try { localStorage.setItem(k, String(id)); } catch {}
   return id;
 }
 
+// A hand-picked title, matched once and remembered on this device.
+async function findTitle(title, year) {
+  const k = `title:${title.toLowerCase()}|${year}`;
+  try { const v = JSON.parse(localStorage.getItem(k) || 'null'); if (v) return v; } catch {}
+  const it = await tmdb.findMovie(title, year);
+  if (it) {
+    const keep = { kind: 'movie', id: it.id, title: it.title, originalTitle: it.originalTitle, year: it.year, releaseDate: it.releaseDate, posterPath: it.posterPath, originalLanguage: it.originalLanguage, genres: it.genres, genreIds: it.genreIds, votes: it.votes };
+    try { localStorage.setItem(k, JSON.stringify(keep)); } catch {}
+    return keep;
+  }
+  return null;
+}
+
+async function inBatches(list, size, fn) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(...await Promise.all(list.slice(i, i + size).map(fn)));
+  return out;
+}
+
 const built = new Map(); // theme id -> items, this session
+
+// Themes were rebuilt (hand-picked lists, exact keywords, complete authors):
+// forget member lists counted by the old recipes, once per device.
+try {
+  if (localStorage.getItem('themesVersion') !== '2') {
+    Object.keys(localStorage).filter((k) => k.startsWith('coll:theme:') || k.startsWith('tmdbid:')).forEach((k) => localStorage.removeItem(k));
+    localStorage.setItem('themesVersion', '2');
+  }
+} catch {}
 
 export async function themeItems(t) {
   if (built.has(t.id)) return built.get(t.id);
@@ -139,16 +175,20 @@ export async function themeItems(t) {
     const id = await lookup('person', t.person.name, tmdb.personId);
     if (!id) throw new Error(`Couldn't find ${t.person.name} on TMDB`);
     const p = await tmdb.person(id);
-    items = major(personList(p, t.person.role, kind).all).sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
+    for (const k of kind === 'both' ? ['movie', 'tv'] : [kind]) {
+      const all = personList(p, t.person.role, k).all.filter((x) => !x.genreIds.includes(99));
+      items.push(...(t.complete ? all : major(all)));
+    }
+    items.sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
   } else if (t.titles) {
-    const found = await Promise.all(t.titles.map(([title, year]) => tmdb.findMovie(title, year).catch(() => null)));
-    items = found.filter(Boolean);
+    const found = await inBatches(t.titles, 8, ([title, year]) => findTitle(title, year).catch(() => null));
+    items = found.filter(Boolean).filter((x) => !t.only || t.only(x));
   } else {
     const q = t.q || {};
     const opts = { genre: q.genre, lang: q.lang, from: q.from, to: q.to, minVotes: q.minVotes ?? (kind === 'tv' ? 50 : 150) };
     if (q.kw) {
       const ids = (await Promise.all(q.kw.map((k) => lookup('kw', k, tmdb.keywordId)))).filter(Boolean);
-      if (!ids.length) throw new Error('TMDB has no keyword for this theme yet');
+      if (!ids.length) throw new Error('TMDB has no matching keyword for this theme');
       opts.keywords = ids.join('|');
     }
     if (q.company) {
@@ -164,7 +204,7 @@ export async function themeItems(t) {
     }
   }
   const have = new Set();
-  items = items.filter((x) => (have.has(keyOf(x)) ? false : have.add(keyOf(x)))).slice(0, t.titles ? undefined : n);
+  items = items.filter((x) => (have.has(keyOf(x)) ? false : have.add(keyOf(x)))).slice(0, t.titles || t.person ? undefined : n);
   built.set(t.id, items);
   return items;
 }
@@ -181,7 +221,7 @@ export function themeView(view, id) {
   const t = getTheme(id);
   if (!t) { app.innerHTML = '<p class="muted">That collection no longer exists. <a href="#/library/collections">Back to Collections</a></p>'; return; }
   const cid = db.collectionId('theme', t.id);
-  const what = themeKind(t) === 'tv' ? 'shows' : 'films';
+  const what = themeKind(t) === 'tv' ? 'shows' : themeKind(t) === 'both' ? 'titles' : 'films';
   let items = null, err = null;
   const render = () => {
     const head = `<p class="small"><a href="#/library/collections">← Collections</a></p>
@@ -193,7 +233,7 @@ export function themeView(view, id) {
       <section class="panel">${progressLine(items, what)}
         <div class="row"><button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button></div></section>
       ${items.length ? seenGrid(items) : '<p class="muted">Nothing found for this one.</p>'}
-      <p class="muted small">Picked from TMDB: the best-known titles that match. Tap <b>Seen</b> on everything you've watched.</p>`;
+      <p class="muted small">${t.titles ? 'A hand-picked list, matched on TMDB.' : t.person ? (t.complete ? `Everything credited to ${esc(t.person.name)} on TMDB, films and series.` : `${esc(t.person.name)}'s well-known films on TMDB.`) : 'Picked from TMDB: the best-known titles that match.'} Tap <b>Seen</b> on everything you've watched.</p>`;
     app.querySelector('#trackBtn').onclick = () => {
       if (db.isTracked(cid)) db.untrack(cid); else { db.track({ type: 'theme', ref: t.id, name: t.name }); toast(`Tracking ${t.name}`); }
     };

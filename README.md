@@ -57,6 +57,12 @@ year in review (`#/review/2026`). Undated "seen" items count in all time only.
   Best Picture winners, essential anime and K-dramas. Each one is built live
   from TMDB keywords, studios, people or a fixed title list. Finished
   collections move to a **Completed** tab.
+- **Must-watch lists**: hand-picked title lists (cult classics, all-time
+  greats, horror and sci-fi essentials) live in `js/must-watch.js` as
+  "Title|Year" lines, matched on TMDB by name and year. Author collections
+  (Stephen King and others) include every film and series credited to them.
+- **Picked for you** (#/foryou, and on Home): unseen, well-known films with
+  the actors and directors you have watched most.
 - **Badges** (#/badges): tiered achievements (bronze, silver, gold,
   platinum, diamond, legend; the top tiers are meant to take years) for totals, genres, themes like superheroes, world cinema, eras,
   habits and collecting. They are computed from the log, so nothing extra is

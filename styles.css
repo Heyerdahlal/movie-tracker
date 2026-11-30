@@ -545,3 +545,7 @@ section.goals { margin-bottom: 16px; }
 .pips i.on.t4 { background: var(--t4); color: #160b33; }
 .pips i.on.t5 { background: var(--t5); color: #2b0711; }
 .dated { font-style: italic; }
+
+/* ---- Picked for you ---- */
+.pick-why { margin: 4px 0 8px; color: var(--muted); }
+.picks .row-scroll { margin-bottom: 12px; }
