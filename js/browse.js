@@ -5,8 +5,8 @@
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
-import * as stats from './stats.js';
 import * as themes from './themes.js';
+import * as people from './people.js';
 import { app, esc, plural, poster, toast, errorText, ensureShow, fmtDate, linkFor, keyMissingBanner } from './ui.js';
 
 const THIS_YEAR = new Date().getFullYear();
@@ -483,7 +483,15 @@ export function collectionsBody(view) {
   if (!done.length) collTab = 'active';
   const shown = collTab === 'done' ? done : active;
   const mine = myFranchises().filter((f) => !db.isTracked(db.collectionId('franchise', f.id)));
-  const people = stats.compute('all').directors.filter((d) => d.titles >= 2 && typeof d.key === 'number' && !db.isTracked(db.collectionId('person', d.key, 'directing'))).slice(0, 8);
+  const favs = people.favourites({ min: 2 }).filter((f) => !db.isTracked(db.collectionId('person', f.id, f.role)) && (f.role === 'directing' || f.count >= 3));
+  const favDirectors = favs.filter((f) => f.role === 'directing').slice(0, 8);
+  const favActors = favs.filter((f) => f.role === 'acting').slice(0, 10);
+  const personRow = (f) => {
+    const cache = collCache(`person:${f.id}:${f.role}`);
+    const pr = cache?.keys?.length ? progressOf(cache.keys) : null;
+    const pct = pr ? Math.round((100 * pr.seen) / pr.total) : 0;
+    return `<li><a href="#/person/${f.id}?r=${f.role}&k=movie"><span class="coll-text"><b>${esc(f.name)}</b>${pr ? `<span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${pr.seen} of ${pr.total} well-known films seen · ${pr.total - pr.seen} to go</span>` : `<span class="muted small">${plural(f.count, 'title')} seen</span>`}</span></a></li>`;
+  };
   const row = (c) => {
     const cache = collCache(c.id);
     const pr = cache ? progressOf(cache.keys) : null;
@@ -516,7 +524,9 @@ export function collectionsBody(view) {
       <div class="theme-grid">${groupThemes.map((t) => themes.themeCard(t, prOf({ id: db.collectionId('theme', t.id) }))).join('')}</div>
     </section>
     ${mine.length ? `<section><h2>Franchises you've started</h2><ul class="coll-list">${mine.map((f) => `<li><a href="#/collection/${f.id}"><b>${esc(f.name)}</b><span class="muted small">${plural(f.seen, 'film')} seen${collTotal(`franchise:${f.id}`) ? ` of ${collTotal(`franchise:${f.id}`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}
-    ${people.length ? `<section><h2>Directors you keep coming back to</h2><ul class="coll-list">${people.map((d) => `<li><a href="#/person/${d.key}?r=directing&k=movie"><b>${esc(d.label)}</b><span class="muted small">${plural(d.titles, 'film')} seen${collTotal(`person:${d.key}:directing`) ? ` of ${collTotal(`person:${d.key}:directing`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}`;
+    ${favDirectors.length || favActors.length ? `<p class="small"><a href="#/foryou">✨ Picked for you: unseen films with these people →</a></p>` : ''}
+    ${favDirectors.length ? `<section><h2>Directors you keep coming back to</h2><ul class="coll-list">${favDirectors.map(personRow).join('')}</ul></section>` : ''}
+    ${favActors.length ? `<section><h2>Actors you keep coming back to</h2><ul class="coll-list">${favActors.map(personRow).join('')}</ul></section>` : ''}`;
 
   const bind = (root, rerender) => {
     root.querySelectorAll('[data-colltab]').forEach((b) => (b.onclick = () => { collTab = b.dataset.colltab; rerender(); }));
@@ -530,6 +540,15 @@ export function collectionsBody(view) {
       const ref = b.dataset.trackTop;
       db.track({ type: 'top', ref, name: ref === 'shows' ? 'Top 100 shows' : 'Top 250 movies' });
     }));
+    // Count the filmographies of the people above, a few per visit.
+    const needPeople = [...favDirectors, ...favActors].filter((f) => !tried.has(`p:${f.role}:${f.id}`) && !collTotal(`person:${f.id}:${f.role}`)).slice(0, 6);
+    needPeople.forEach((f) => tried.add(`p:${f.role}:${f.id}`));
+    if (needPeople.length && tmdb.hasKey()) {
+      (async () => {
+        for (const f of needPeople) { try { await people.picksFor(f); } catch { break; } if (view.dead) return; }
+        if (!view.dead) rerender();
+      })();
+    }
     // Fill in member lists that aren't known on this device yet.
     const missing = tracked.filter((c) => { const x = collCache(c.id); return !tried.has(c.id) && (!x || Date.now() - x.at > CACHE_DAYS * 864e5); });
     missing.forEach((c) => tried.add(c.id));

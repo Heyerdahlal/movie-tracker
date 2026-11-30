@@ -273,25 +273,35 @@ export async function topList(kind, n) {
 
 // ---- Names to TMDB ids (for themed collections) -------------------------------
 
-const pickByName = (results, name) => results.find((r) => (r.name || '').toLowerCase() === name.toLowerCase()) || results[0] || null;
+const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// Keywords and studios must match exactly; a look-alike is worse than nothing.
+const exactName = (results, name) => results.find((r) => norm(r.name) === norm(name)) || null;
+// People: the exact name, the most popular one if several share it.
+const pickByName = (results, name) => results.filter((r) => norm(r.name) === norm(name)).sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0] || results[0] || null;
 export async function keywordId(name) {
-  const data = await get('/search/keyword', { query: name });
-  return pickByName(data.results || [], name)?.id || null;
+  for (let page = 1; page <= 3; page++) {
+    const data = await get('/search/keyword', { query: name, page });
+    const hit = exactName(data.results || [], name);
+    if (hit) return hit.id;
+    if (page >= (data.total_pages || 1)) break;
+  }
+  return null;
 }
 export async function companyId(name) {
   const data = await get('/search/company', { query: name });
-  return pickByName(data.results || [], name)?.id || null;
+  return exactName(data.results || [], name)?.id || null;
 }
 export async function personId(name) {
   const data = await get('/search/person', { query: name, include_adult: 'false' });
   return pickByName(data.results || [], name)?.id || null;
 }
-// A title from a fixed list, like a Best Picture winner, matched by name and year.
+// A title from a hand-picked list, matched by name and year. Among results
+// released within a year of it, an exact title wins, then the most voted one.
 export async function findMovie(title, year) {
   const data = await get('/search/movie', { query: title, include_adult: 'false' });
-  const r = (data.results || []).map((m) => item(m, 'movie'));
-  const near = (x) => Math.abs(Number(x.year) - year) <= 1;
-  return r.find((x) => near(x) && x.title.toLowerCase() === title.toLowerCase()) || r.find(near) || r[0] || null;
+  const r = (data.results || []).map((m) => item(m, 'movie')).filter((x) => Math.abs(Number(x.year) - year) <= 1);
+  const same = (x) => norm(x.title) === norm(title) || norm(x.originalTitle) === norm(title);
+  return r.filter(same).sort((a, b) => b.votes - a.votes)[0] || r.sort((a, b) => b.votes - a.votes)[0] || null;
 }
 
 // ---- Franchises (TMDB collections) ---------------------------------------------

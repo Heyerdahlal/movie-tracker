@@ -1,0 +1,121 @@
+// People you keep watching, and their films you haven't seen yet.
+//
+// Worked out from the log: the directors and top-billed actors of everything
+// you've seen. Their filmographies come from TMDB when needed and are kept in
+// memory for the session.
+
+import * as db from './db.js';
+import * as tmdb from './tmdb.js';
+import { app, esc, plural, poster, linkFor, errorText, keyMissingBanner } from './ui.js';
+import { seenGrid, bindGrid, paintGrid, isSeen, personList, major, setCollCache } from './browse.js';
+
+const keyOf = (it) => (it.kind === 'tv' ? db.showKey(it.id) : String(it.id));
+const BILLED = 6; // only the main cast counts, not cameos
+
+// [{ id, name, role: 'acting' | 'directing', count, profilePath? }], most watched first.
+export function favourites({ min = 3, role = null } = {}) {
+  const s = db.getState();
+  const map = new Map();
+  const add = (p, r) => {
+    if (p?.id == null) return;
+    const k = `${r}:${p.id}`;
+    const cur = map.get(k) || { id: p.id, name: p.name, role: r, count: 0 };
+    cur.count++;
+    map.set(k, cur);
+  };
+  for (const id of db.watchedIds()) {
+    const m = s.movies[id];
+    if (!m) continue;
+    for (const d of m.directors || []) add(d, 'directing');
+    for (const a of (m.cast || []).slice(0, BILLED)) add(a, 'acting');
+  }
+  for (const key of db.showIds()) {
+    const m = s.movies[key];
+    if (!m || !db.showProgress(key).started) continue;
+    for (const a of (m.cast || []).slice(0, BILLED)) add(a, 'acting');
+  }
+  return [...map.values()].filter((p) => p.count >= min && (!role || p.role === role)).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+const recCache = new Map(); // `${role}:${id}` -> { person, unseen, total }
+
+// Well-known films with this person that you haven't seen, most popular first.
+export async function picksFor(f) {
+  const k = `${f.role}:${f.id}`;
+  if (recCache.has(k)) return recCache.get(k);
+  const p = await tmdb.person(f.id);
+  const all = major(personList(p, f.role, 'movie').all);
+  setCollCache(`person:${f.id}:${f.role}`, { keys: all.map(keyOf), posterPath: p.profilePath, name: p.name });
+  const out = { person: p, all, unseen: all.filter((x) => !isSeen(keyOf(x)) && x.votes >= 50).sort((a, b) => b.votes - a.votes) };
+  recCache.set(k, out);
+  return out;
+}
+
+// For Home: the first few people with something left to see. Calls back when loaded.
+let homeRows = null, homeFor = '', homeLoading = false;
+export function homePicks(onReady, n = 2) {
+  const favs = favourites().slice(0, 6);
+  const sig = favs.map((f) => `${f.role}:${f.id}`).join(',');
+  if (homeRows && homeFor === sig) return homeRows.map((r) => ({ ...r, f: favs.find((f) => f.role === r.f.role && f.id === r.f.id) || r.f, unseen: r.unseen.filter((x) => !isSeen(keyOf(x))) })).filter((r) => r.unseen.length);
+  if (!homeLoading && favs.length && tmdb.hasKey()) {
+    homeLoading = true;
+    (async () => {
+      const rows = [];
+      for (const f of favs) {
+        try { const r = await picksFor(f); if (r.unseen.length) rows.push({ f, unseen: r.unseen }); } catch { break; }
+        if (rows.length >= n) break;
+      }
+      homeRows = rows; homeFor = sig; homeLoading = false;
+      onReady();
+    })();
+  }
+  return homeRows;
+}
+
+const roleWord = (f) => (f.role === 'directing' ? 'directed by' : 'with');
+
+export function homeSection(rows) {
+  if (!rows?.length) return '';
+  return `<section class="picks">
+    <div class="section-head"><h2>Picked for you</h2><a href="#/foryou">More</a></div>
+    ${rows.map(({ f, unseen }) => `<p class="small pick-why">Because you've seen ${plural(f.count, 'film')} ${roleWord(f)} <a href="#/person/${f.id}?r=${f.role}&k=movie">${esc(f.name)}</a></p>
+      <div class="row-scroll">${unseen.slice(0, 10).map((x) => `<a class="mini" href="${linkFor(keyOf(x))}">${poster(x.posterPath, x.title)}<span class="mini-meta"><span class="cell-title">${esc(x.title)}</span><span class="muted">${esc(x.year)}</span></span></a>`).join('')}</div>`).join('')}
+  </section>`;
+}
+
+// ---- Picked for you page -----------------------------------------------------------
+
+export function forYouView(view) {
+  const favs = favourites().slice(0, 12);
+  const loaded = new Map(); // k -> { unseen } or { error }
+  let items = [];
+  const render = () => {
+    items = [];
+    const blocks = favs.map((f) => {
+      const k = `${f.role}:${f.id}`;
+      const r = loaded.get(k);
+      const head = `<div class="section-head"><h2><a href="#/person/${f.id}?r=${f.role}&k=movie">${esc(f.name)}</a></h2><span class="muted small">${plural(f.count, 'film')} seen · ${f.role === 'directing' ? 'director' : 'actor'}</span></div>`;
+      if (!r) return `<section>${head}<p class="muted small">Loading…</p></section>`;
+      if (r.error) return `<section>${head}${errorText(r.error)}</section>`;
+      const left = r.unseen.filter((x) => !isSeen(keyOf(x)));
+      items.push(...left.slice(0, 12));
+      return `<section>${head}${left.length ? seenGrid(left.slice(0, 12)) : '<p class="muted small">You have seen all their well-known films. 🎉</p>'}
+        <p class="small"><a href="#/person/${f.id}?r=${f.role}&k=movie">Full filmography and progress →</a></p></section>`;
+    });
+    app.innerHTML = `<h1>Picked for you</h1>
+      ${tmdb.hasKey() ? '' : keyMissingBanner()}
+      <p class="muted small lead">Well-known films from the actors and directors you watch most. Tap <b>Seen</b> if you've already watched one.</p>
+      ${favs.length ? blocks.join('') : '<section class="empty-hero"><p>Once you have seen three or more films with the same actor or director, picks show up here.</p></section>'}`;
+  };
+  bindGrid(app, () => items, view);
+  view.refresh = () => { if (app.querySelector('.seen-grid')) paintGrid(app, items); };
+  render();
+  if (!tmdb.hasKey()) return;
+  (async () => {
+    for (const f of favs) {
+      try { loaded.set(`${f.role}:${f.id}`, await picksFor(f)); } catch (e) { loaded.set(`${f.role}:${f.id}`, { error: e }); }
+      if (view.dead) return;
+      render();
+    }
+  })();
+}
