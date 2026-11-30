@@ -495,16 +495,17 @@ section.goals { margin-bottom: 16px; }
 .filter-row .chip:disabled { cursor: default; }
 
 /* ---- Badges ---- */
-:root { --t0: #c8834a; --t1: #b9c3cf; --t2: #f2c14e; --t3: #7fdbe8; }
+:root { --t0: #c8834a; --t1: #b9c3cf; --t2: #f2c14e; --t3: #7fdbe8; --t4: #a78bfa; --t5: #ff6b8b; }
 .badge-summary { display: grid; gap: 10px; margin-bottom: 16px; }
 .badge-summary p { margin: 0; }
 .badge-score { display: flex; align-items: baseline; gap: 8px; }
 .badge-score b { font-size: 2.2rem; line-height: 1; color: var(--accent); }
-.badge-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.badge-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+@media (min-width: 760px) { .badge-counts { grid-template-columns: repeat(6, 1fr); } }
 .medal-count { display: flex; flex-direction: column; align-items: center; background: var(--surface-2); border-radius: 10px; padding: 8px 4px; }
 .medal-count > span:first-child { font-size: 1.3rem; }
 .medal-count b { font-size: 1.2rem; }
-.badge-summary .bar i { background: linear-gradient(90deg, var(--t0), var(--t1), var(--t2), var(--t3)); }
+.badge-summary .bar i { background: linear-gradient(90deg, var(--t0), var(--t1), var(--t2), var(--t3), var(--t4), var(--t5)); }
 .badge-grid { list-style: none; margin: 0 0 20px; padding: 0; display: grid; grid-template-columns: 1fr; gap: 8px; }
 @media (min-width: 620px) { .badge-grid { grid-template-columns: 1fr 1fr; } }
 @media (min-width: 1000px) { .badge-grid { grid-template-columns: 1fr 1fr 1fr; } }
@@ -512,7 +513,9 @@ section.goals { margin-bottom: 16px; }
 .badge-card.t0 { border-color: color-mix(in srgb, var(--t0) 45%, var(--line)); }
 .badge-card.t1 { border-color: color-mix(in srgb, var(--t1) 45%, var(--line)); }
 .badge-card.t2 { border-color: color-mix(in srgb, var(--t2) 55%, var(--line)); }
-.badge-card.t3 { border-color: var(--t3); box-shadow: 0 0 0 1px color-mix(in srgb, var(--t3) 35%, transparent), 0 0 18px -6px var(--t3); }
+.badge-card.t3 { border-color: color-mix(in srgb, var(--t3) 60%, var(--line)); }
+.badge-card.t4 { border-color: var(--t4); box-shadow: 0 0 14px -6px var(--t4); }
+.badge-card.t5 { border-color: var(--t5); box-shadow: 0 0 0 1px color-mix(in srgb, var(--t5) 35%, transparent), 0 0 20px -4px var(--t5); }
 .badge-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .badge-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .tier-tag { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -520,19 +523,25 @@ section.goals { margin-bottom: 16px; }
 .badge-card.t1 .tier-tag { color: var(--t1); }
 .badge-card.t2 .tier-tag { color: var(--t2); }
 .badge-card.t3 .tier-tag { color: var(--t3); }
+.badge-card.t4 .tier-tag { color: var(--t4); }
+.badge-card.t5 .tier-tag { color: var(--t5); }
 .badge-card .bar i { background: var(--accent); }
 .badge-next { font-size: 0.8rem; color: var(--muted); }
-.badge-next.done { color: var(--t3); font-weight: 600; }
+.badge-next.done { color: var(--t5); font-weight: 600; }
 .medal { flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-size: 1.6rem; background: var(--surface-2); border: 3px solid var(--line); }
 .medal.locked span { filter: grayscale(1); opacity: 0.45; }
 .medal.t0 { border-color: var(--t0); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--t0) 40%, var(--surface-2)), var(--surface-2)); }
 .medal.t1 { border-color: var(--t1); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--t1) 40%, var(--surface-2)), var(--surface-2)); }
 .medal.t2 { border-color: var(--t2); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--t2) 45%, var(--surface-2)), var(--surface-2)); }
 .medal.t3 { border-color: var(--t3); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--t3) 45%, var(--surface-2)), var(--surface-2)); }
-.pips { display: flex; gap: 4px; margin-top: 4px; }
+.medal.t4 { border-color: var(--t4); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--t4) 45%, var(--surface-2)), var(--surface-2)); }
+.medal.t5 { border-color: var(--t5); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--t5) 50%, var(--surface-2)), var(--surface-2)); box-shadow: 0 0 14px -2px var(--t5); }
+.pips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .pips i { font-style: normal; font-size: 0.7rem; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
 .pips i.on.t0 { background: var(--t0); color: #1a1209; }
 .pips i.on.t1 { background: var(--t1); color: #14161c; }
 .pips i.on.t2 { background: var(--t2); color: #1b1405; }
 .pips i.on.t3 { background: var(--t3); color: #08262b; }
+.pips i.on.t4 { background: var(--t4); color: #160b33; }
+.pips i.on.t5 { background: var(--t5); color: #2b0711; }
 .dated { font-style: italic; }

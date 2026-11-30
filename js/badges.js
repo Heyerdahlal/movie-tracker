@@ -1,4 +1,6 @@
-// Achievements: badges with bronze, silver, gold and platinum tiers.
+// Achievements: badges with bronze, silver, gold, platinum, diamond and legend
+// tiers. The early tiers come quickly; Diamond and Legend are meant to take
+// years, even with decades of watching already logged.
 //
 // Everything is worked out from the log on demand, so nothing new is stored
 // or synced. Movies marked "seen sometime" count just like dated watches; only
@@ -14,8 +16,8 @@ import * as stats from './stats.js';
 import { completedCollections } from './browse.js';
 import { app, esc, toast, plural } from './ui.js';
 
-export const TIERS = ['Bronze', 'Silver', 'Gold', 'Platinum'];
-const MEDAL = ['🥉', '🥈', '🥇', '💎'];
+export const TIERS = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Legend'];
+const MEDAL = ['🥉', '🥈', '🥇', '💠', '💎', '👑'];
 
 // ---- Facts the badges are counted from ----------------------------------------
 
@@ -87,91 +89,92 @@ function facts() {
 }
 
 // ---- The badges ----------------------------------------------------------------
-// tiers: what it takes for bronze, silver, gold and platinum.
+// tiers: what it takes for each tier, Bronze to Legend. Lifetime counts go
+// high on purpose; one-day badges stay within what a person can really do.
 // kw: the badge reads TMDB keywords, which older log entries get in the background.
 
 const G = (genre) => (f) => f.genre(genre);
 
 export const BADGES = [
   // Milestones
-  { id: 'films', group: 'Milestones', emoji: '🎬', name: 'Film Buff', what: 'movies seen', tiers: [25, 100, 500, 1000], value: (f) => f.c.moviesSeen },
-  { id: 'episodes', group: 'Milestones', emoji: '📺', name: 'Binge Machine', what: 'episodes seen', tiers: [100, 500, 2000, 5000], value: (f) => f.c.episodesSeen },
-  { id: 'hours', group: 'Milestones', emoji: '⏱️', name: 'Time Well Spent', what: 'hours watched', tiers: [100, 500, 1500, 4000], value: (f) => f.c.hours },
-  { id: 'finished', group: 'Milestones', emoji: '🏁', name: 'Finisher', what: 'shows finished', tiers: [5, 15, 40, 100], value: (f) => f.c.showsFinished },
-  { id: 'started', group: 'Milestones', emoji: '🍿', name: 'Pilot Season', what: 'shows started', tiers: [10, 30, 75, 150], value: (f) => f.shows.length },
-  { id: 'diary', group: 'Milestones', emoji: '📔', name: 'Dear Diary', what: 'diary entries', tiers: [25, 100, 365, 1000], value: (f) => f.c.diaryEntries },
-  { id: 'rated', group: 'Milestones', emoji: '⭐', name: 'Critic', what: 'titles rated', tiers: [25, 100, 300, 750], value: (f) => f.rated },
-  { id: 'five-star', group: 'Milestones', emoji: '🌟', name: 'Hall of Fame', what: 'five star ratings', tiers: [5, 15, 40, 100], value: (f) => f.fiveStar },
+  { id: 'films', group: 'Milestones', emoji: '🎬', name: 'Film Buff', what: 'movies seen', tiers: [50, 250, 500, 1000, 2000, 3000], value: (f) => f.c.moviesSeen },
+  { id: 'episodes', group: 'Milestones', emoji: '📺', name: 'Binge Machine', what: 'episodes seen', tiers: [250, 1000, 2500, 5000, 10000, 20000], value: (f) => f.c.episodesSeen },
+  { id: 'hours', group: 'Milestones', emoji: '⏱️', name: 'Time Well Spent', what: 'hours watched', tiers: [250, 1000, 2500, 5000, 10000, 15000], value: (f) => f.c.hours },
+  { id: 'finished', group: 'Milestones', emoji: '🏁', name: 'Finisher', what: 'shows finished', tiers: [5, 25, 50, 100, 200, 350], value: (f) => f.c.showsFinished },
+  { id: 'started', group: 'Milestones', emoji: '🍿', name: 'Pilot Season', what: 'shows started', tiers: [10, 50, 100, 200, 350, 500], value: (f) => f.shows.length },
+  { id: 'diary', group: 'Milestones', emoji: '📔', name: 'Dear Diary', what: 'diary entries', tiers: [25, 100, 365, 1000, 2500, 5000], value: (f) => f.c.diaryEntries },
+  { id: 'rated', group: 'Milestones', emoji: '⭐', name: 'Critic', what: 'titles rated', tiers: [25, 100, 300, 750, 1500, 3000], value: (f) => f.rated },
+  { id: 'five-star', group: 'Milestones', emoji: '🌟', name: 'Hall of Fame', what: 'five star ratings', tiers: [5, 15, 40, 100, 200, 350], value: (f) => f.fiveStar },
 
   // Genres
-  { id: 'superhero', group: 'Genres', emoji: '🦸', name: 'Superhero', what: 'superhero movies', tiers: [10, 25, 50, 100], kw: true, value: (f) => f.keyword(/superhero/) },
-  { id: 'horror', group: 'Genres', emoji: '👻', name: 'Horror Hound', what: 'horror movies', tiers: [10, 30, 75, 150], value: G('Horror') },
-  { id: 'scifi', group: 'Genres', emoji: '🛸', name: 'Spaced Out', what: 'sci-fi movies', tiers: [10, 30, 75, 150], value: G('Science Fiction') },
-  { id: 'action', group: 'Genres', emoji: '💥', name: 'Action Hero', what: 'action movies', tiers: [15, 50, 120, 250], value: G('Action') },
-  { id: 'comedy', group: 'Genres', emoji: '😂', name: 'Laugh Track', what: 'comedies', tiers: [15, 50, 120, 250], value: G('Comedy') },
-  { id: 'drama', group: 'Genres', emoji: '🎭', name: 'Drama Club', what: 'dramas', tiers: [25, 75, 200, 400], value: G('Drama') },
-  { id: 'thriller', group: 'Genres', emoji: '😰', name: 'Edge of Your Seat', what: 'thrillers', tiers: [10, 40, 100, 200], value: G('Thriller') },
-  { id: 'crime', group: 'Genres', emoji: '🕵️', name: 'Case Closed', what: 'crime and mystery movies', tiers: [10, 40, 100, 200], value: (f) => f.movies.filter((m) => f.has(m, 'Crime') || f.has(m, 'Mystery')).length },
-  { id: 'romance', group: 'Genres', emoji: '💘', name: 'Hopeless Romantic', what: 'romance movies', tiers: [10, 25, 60, 120], value: G('Romance') },
-  { id: 'fantasy', group: 'Genres', emoji: '🧙', name: 'Dragon Slayer', what: 'fantasy movies', tiers: [10, 25, 60, 120], value: G('Fantasy') },
-  { id: 'animation', group: 'Genres', emoji: '🎨', name: 'Drawn In', what: 'animated movies', tiers: [10, 30, 75, 150], value: G('Animation') },
-  { id: 'family', group: 'Genres', emoji: '👨‍👩‍👧', name: 'Family Night', what: 'family movies', tiers: [10, 30, 75, 150], value: G('Family') },
-  { id: 'war', group: 'Genres', emoji: '🎖️', name: 'Tour of Duty', what: 'war movies', tiers: [5, 15, 35, 70], value: G('War') },
-  { id: 'western', group: 'Genres', emoji: '🤠', name: 'Into the West', what: 'westerns', tiers: [3, 10, 25, 50], value: G('Western') },
-  { id: 'history', group: 'Genres', emoji: '📜', name: 'History Buff', what: 'history movies', tiers: [5, 15, 40, 80], value: G('History') },
-  { id: 'music', group: 'Genres', emoji: '🎸', name: 'Encore', what: 'music movies', tiers: [5, 15, 35, 70], value: G('Music') },
-  { id: 'documentary', group: 'Genres', emoji: '🎙️', name: 'True Story Seeker', what: 'documentaries', tiers: [5, 20, 50, 100], value: G('Documentary') },
+  { id: 'superhero', group: 'Genres', emoji: '🦸', name: 'Superhero', what: 'superhero movies', tiers: [10, 25, 50, 100, 150, 200], kw: true, value: (f) => f.keyword(/superhero/) },
+  { id: 'horror', group: 'Genres', emoji: '👻', name: 'Horror Hound', what: 'horror movies', tiers: [10, 50, 100, 250, 500, 800], value: G('Horror') },
+  { id: 'scifi', group: 'Genres', emoji: '🛸', name: 'Spaced Out', what: 'sci-fi movies', tiers: [10, 50, 100, 200, 350, 500], value: G('Science Fiction') },
+  { id: 'action', group: 'Genres', emoji: '💥', name: 'Action Hero', what: 'action movies', tiers: [25, 100, 250, 500, 800, 1200], value: G('Action') },
+  { id: 'comedy', group: 'Genres', emoji: '😂', name: 'Laugh Track', what: 'comedies', tiers: [25, 100, 250, 500, 800, 1200], value: G('Comedy') },
+  { id: 'drama', group: 'Genres', emoji: '🎭', name: 'Drama Club', what: 'dramas', tiers: [25, 100, 300, 600, 1000, 1500], value: G('Drama') },
+  { id: 'thriller', group: 'Genres', emoji: '😰', name: 'Edge of Your Seat', what: 'thrillers', tiers: [10, 50, 150, 300, 500, 800], value: G('Thriller') },
+  { id: 'crime', group: 'Genres', emoji: '🕵️', name: 'Case Closed', what: 'crime and mystery movies', tiers: [10, 50, 150, 300, 500, 800], value: (f) => f.movies.filter((m) => f.has(m, 'Crime') || f.has(m, 'Mystery')).length },
+  { id: 'romance', group: 'Genres', emoji: '💘', name: 'Hopeless Romantic', what: 'romance movies', tiers: [10, 30, 75, 150, 250, 400], value: G('Romance') },
+  { id: 'fantasy', group: 'Genres', emoji: '🧙', name: 'Dragon Slayer', what: 'fantasy movies', tiers: [10, 30, 75, 150, 250, 350], value: G('Fantasy') },
+  { id: 'animation', group: 'Genres', emoji: '🎨', name: 'Drawn In', what: 'animated movies', tiers: [10, 40, 100, 200, 300, 450], value: G('Animation') },
+  { id: 'family', group: 'Genres', emoji: '👨‍👩‍👧', name: 'Family Night', what: 'family movies', tiers: [10, 40, 100, 200, 300, 450], value: G('Family') },
+  { id: 'war', group: 'Genres', emoji: '🎖️', name: 'Tour of Duty', what: 'war movies', tiers: [5, 15, 40, 80, 125, 175], value: G('War') },
+  { id: 'western', group: 'Genres', emoji: '🤠', name: 'Into the West', what: 'westerns', tiers: [3, 10, 25, 50, 100, 150], value: G('Western') },
+  { id: 'history', group: 'Genres', emoji: '📜', name: 'History Buff', what: 'history movies', tiers: [5, 20, 50, 100, 175, 250], value: G('History') },
+  { id: 'music', group: 'Genres', emoji: '🎸', name: 'Encore', what: 'music movies', tiers: [5, 15, 40, 80, 125, 175], value: G('Music') },
+  { id: 'documentary', group: 'Genres', emoji: '🎙️', name: 'True Story Seeker', what: 'documentaries', tiers: [5, 25, 75, 150, 300, 500], value: G('Documentary') },
 
   // Themes
-  { id: 'zombies', group: 'Themes', emoji: '🧟', name: 'Zombie Survivor', what: 'zombie movies', tiers: [5, 15, 30, 60], kw: true, value: (f) => f.keyword(/zombie/) },
-  { id: 'time-travel', group: 'Themes', emoji: '⏳', name: 'Time Traveller', what: 'time travel movies', tiers: [5, 15, 30, 50], kw: true, value: (f) => f.keyword(/time travel/) },
-  { id: 'cult', group: 'Themes', emoji: '🕯️', name: 'Cult Following', what: 'cult films', tiers: [5, 20, 50, 100], kw: true, value: (f) => f.keyword(/cult film/) },
-  { id: 'vampires', group: 'Themes', emoji: '🧛', name: 'Night Stalker', what: 'vampire movies', tiers: [3, 10, 20, 40], kw: true, value: (f) => f.keyword(/vampire/) },
-  { id: 'heists', group: 'Themes', emoji: '💰', name: 'The Big Score', what: 'heist movies', tiers: [5, 15, 30, 50], kw: true, value: (f) => f.keyword(/heist/) },
-  { id: 'monsters', group: 'Themes', emoji: '🦖', name: 'Creature Feature', what: 'dinosaur and kaiju movies', tiers: [3, 10, 20, 40], kw: true, value: (f) => f.keyword(/dinosaur|kaiju|giant monster/) },
-  { id: 'martial-arts', group: 'Themes', emoji: '🥋', name: 'Black Belt', what: 'martial arts movies', tiers: [5, 15, 35, 70], kw: true, value: (f) => f.keyword(/martial arts|samurai/) },
-  { id: 'dystopia', group: 'Themes', emoji: '🏙️', name: 'Bleak Future', what: 'dystopian movies', tiers: [5, 15, 30, 60], kw: true, value: (f) => f.keyword(/dystopia/) },
-  { id: 'robots', group: 'Themes', emoji: '🦾', name: 'Ghost in the Machine', what: 'robot and AI movies', tiers: [5, 15, 30, 50], kw: true, value: (f) => f.keyword(/robot|artificial intelligence/) },
-  { id: 'christmas', group: 'Themes', emoji: '🎄', name: 'Holiday Spirit', what: 'Christmas movies', tiers: [3, 10, 25, 50], kw: true, value: (f) => f.keyword(/christmas/) },
-  { id: 'books', group: 'Themes', emoji: '📖', name: 'Bookworm', what: 'movies based on a book', tiers: [10, 40, 100, 200], kw: true, value: (f) => f.keyword(/based on (novel|book)/) },
-  { id: 'comics', group: 'Themes', emoji: '💬', name: 'Panel to Screen', what: 'movies based on comics or manga', tiers: [10, 30, 75, 150], kw: true, value: (f) => f.keyword(/based on (comic|manga)/) },
-  { id: 'true-story', group: 'Themes', emoji: '📰', name: 'Based on Real Events', what: 'true story movies', tiers: [10, 30, 75, 150], kw: true, value: (f) => f.keyword(/based on true story/) },
-  { id: 'king', group: 'Themes', emoji: '🎈', name: 'King of Horror', what: 'Stephen King adaptations', tiers: [3, 10, 20, 35], value: (f) => f.withCreator(/^Stephen King$/) },
-  { id: 'ghibli', group: 'Themes', emoji: '🌳', name: 'Spirited Away', what: 'Studio Ghibli films', tiers: [3, 8, 15, 22], value: (f) => f.studio(/Studio Ghibli/i) },
-  { id: 'pixar', group: 'Themes', emoji: '💡', name: 'To Infinity', what: 'Pixar films', tiers: [5, 12, 20, 28], value: (f) => f.studio(/^Pixar/i) },
+  { id: 'zombies', group: 'Themes', emoji: '🧟', name: 'Zombie Survivor', what: 'zombie movies', tiers: [5, 15, 30, 60, 100, 150], kw: true, value: (f) => f.keyword(/zombie/) },
+  { id: 'time-travel', group: 'Themes', emoji: '⏳', name: 'Time Traveller', what: 'time travel movies', tiers: [5, 15, 30, 60, 100, 150], kw: true, value: (f) => f.keyword(/time travel/) },
+  { id: 'cult', group: 'Themes', emoji: '🕯️', name: 'Cult Following', what: 'cult films', tiers: [5, 25, 75, 150, 250, 400], kw: true, value: (f) => f.keyword(/cult film/) },
+  { id: 'vampires', group: 'Themes', emoji: '🧛', name: 'Night Stalker', what: 'vampire movies', tiers: [3, 10, 25, 50, 80, 120], kw: true, value: (f) => f.keyword(/vampire/) },
+  { id: 'heists', group: 'Themes', emoji: '💰', name: 'The Big Score', what: 'heist movies', tiers: [5, 15, 35, 60, 100, 150], kw: true, value: (f) => f.keyword(/heist/) },
+  { id: 'monsters', group: 'Themes', emoji: '🦖', name: 'Creature Feature', what: 'dinosaur and kaiju movies', tiers: [3, 10, 25, 50, 80, 120], kw: true, value: (f) => f.keyword(/dinosaur|kaiju|giant monster/) },
+  { id: 'martial-arts', group: 'Themes', emoji: '🥋', name: 'Black Belt', what: 'martial arts movies', tiers: [5, 20, 50, 100, 175, 250], kw: true, value: (f) => f.keyword(/martial arts|samurai/) },
+  { id: 'dystopia', group: 'Themes', emoji: '🏙️', name: 'Bleak Future', what: 'dystopian movies', tiers: [5, 15, 35, 70, 120, 175], kw: true, value: (f) => f.keyword(/dystopia/) },
+  { id: 'robots', group: 'Themes', emoji: '🦾', name: 'Ghost in the Machine', what: 'robot and AI movies', tiers: [5, 15, 35, 70, 120, 175], kw: true, value: (f) => f.keyword(/robot|artificial intelligence/) },
+  { id: 'christmas', group: 'Themes', emoji: '🎄', name: 'Holiday Spirit', what: 'Christmas movies', tiers: [3, 10, 25, 50, 80, 120], kw: true, value: (f) => f.keyword(/christmas/) },
+  { id: 'books', group: 'Themes', emoji: '📖', name: 'Bookworm', what: 'movies based on a book', tiers: [10, 50, 150, 300, 500, 800], kw: true, value: (f) => f.keyword(/based on (novel|book)/) },
+  { id: 'comics', group: 'Themes', emoji: '💬', name: 'Panel to Screen', what: 'movies based on comics or manga', tiers: [10, 40, 100, 200, 300, 400], kw: true, value: (f) => f.keyword(/based on (comic|manga)/) },
+  { id: 'true-story', group: 'Themes', emoji: '📰', name: 'Based on Real Events', what: 'true story movies', tiers: [10, 40, 100, 200, 350, 500], kw: true, value: (f) => f.keyword(/based on true story/) },
+  { id: 'king', group: 'Themes', emoji: '🎈', name: 'King of Horror', what: 'Stephen King adaptations', tiers: [3, 10, 20, 35, 50, 65], value: (f) => f.withCreator(/^Stephen King$/) },
+  { id: 'ghibli', group: 'Themes', emoji: '🌳', name: 'Spirited Away', what: 'Studio Ghibli films', tiers: [3, 6, 10, 15, 20, 24], value: (f) => f.studio(/Studio Ghibli/i) },
+  { id: 'pixar', group: 'Themes', emoji: '💡', name: 'To Infinity', what: 'Pixar films', tiers: [5, 10, 15, 20, 25, 29], value: (f) => f.studio(/^Pixar/i) },
 
   // Around the world
-  { id: 'anime', group: 'Around the world', emoji: '🍥', name: 'Otaku', what: 'anime films and series', tiers: [5, 25, 75, 150], value: (f) => f.movies.filter(f.anime).length + f.shows.filter((x) => f.anime(x.m)).length },
-  { id: 'anime-eps', group: 'Around the world', emoji: '🍜', name: 'Filler Survivor', what: 'anime episodes', tiers: [100, 500, 1500, 4000], value: (f) => f.animeEps },
-  { id: 'kdrama', group: 'Around the world', emoji: '🫶', name: 'Hallyu Wave', what: 'K-dramas started', tiers: [3, 10, 25, 50], value: (f) => f.shows.filter((x) => x.m.originalLanguage === 'ko').length },
-  { id: 'korean-film', group: 'Around the world', emoji: '🇰🇷', name: 'K-Cinema', what: 'Korean films', tiers: [3, 10, 25, 50], value: (f) => f.movies.filter((m) => m.originalLanguage === 'ko').length },
-  { id: 'subtitles', group: 'Around the world', emoji: '🔤', name: 'Subtitles On', what: 'films not in English', tiers: [10, 50, 150, 300], value: (f) => f.movies.filter((m) => m.originalLanguage && m.originalLanguage !== 'en').length },
-  { id: 'languages', group: 'Around the world', emoji: '🗣️', name: 'Polyglot', what: 'languages watched in', tiers: [5, 10, 20, 30], value: (f) => f.langs },
-  { id: 'countries', group: 'Around the world', emoji: '🌍', name: 'Globetrotter', what: 'countries watched from', tiers: [10, 25, 45, 70], value: (f) => f.countries },
-  { id: 'norwegian', group: 'Around the world', emoji: '🇳🇴', name: 'Hjemme', what: 'Norwegian films and shows', tiers: [3, 10, 25, 50], value: (f) => f.movies.filter((m) => m.originalLanguage === 'no' || m.originalLanguage === 'nb').length + f.shows.filter((x) => ['no', 'nb'].includes(x.m.originalLanguage)).length },
+  { id: 'anime', group: 'Around the world', emoji: '🍥', name: 'Otaku', what: 'anime films and series', tiers: [10, 50, 100, 250, 400, 600], value: (f) => f.movies.filter(f.anime).length + f.shows.filter((x) => f.anime(x.m)).length },
+  { id: 'anime-eps', group: 'Around the world', emoji: '🍜', name: 'Filler Survivor', what: 'anime episodes', tiers: [250, 1000, 2500, 5000, 8000, 12000], value: (f) => f.animeEps },
+  { id: 'kdrama', group: 'Around the world', emoji: '🫶', name: 'Hallyu Wave', what: 'K-dramas started', tiers: [5, 20, 50, 100, 175, 250], value: (f) => f.shows.filter((x) => x.m.originalLanguage === 'ko').length },
+  { id: 'korean-film', group: 'Around the world', emoji: '🇰🇷', name: 'K-Cinema', what: 'Korean films', tiers: [5, 15, 40, 80, 125, 200], value: (f) => f.movies.filter((m) => m.originalLanguage === 'ko').length },
+  { id: 'subtitles', group: 'Around the world', emoji: '🔤', name: 'Subtitles On', what: 'films not in English', tiers: [25, 100, 250, 500, 800, 1200], value: (f) => f.movies.filter((m) => m.originalLanguage && m.originalLanguage !== 'en').length },
+  { id: 'languages', group: 'Around the world', emoji: '🗣️', name: 'Polyglot', what: 'languages watched in', tiers: [5, 10, 20, 30, 40, 50], value: (f) => f.langs },
+  { id: 'countries', group: 'Around the world', emoji: '🌍', name: 'Globetrotter', what: 'countries watched from', tiers: [10, 25, 45, 70, 100, 130], value: (f) => f.countries },
+  { id: 'norwegian', group: 'Around the world', emoji: '🇳🇴', name: 'Hjemme', what: 'Norwegian films and shows', tiers: [5, 15, 40, 80, 125, 200], value: (f) => f.movies.filter((m) => m.originalLanguage === 'no' || m.originalLanguage === 'nb').length + f.shows.filter((x) => ['no', 'nb'].includes(x.m.originalLanguage)).length },
 
   // Eras and lengths
-  { id: 'decades', group: 'Eras and lengths', emoji: '🕰️', name: 'Through the Decades', what: 'decades covered', tiers: [4, 6, 8, 10], value: (f) => f.decades },
-  { id: 'classics', group: 'Eras and lengths', emoji: '🎞️', name: 'Golden Oldies', what: 'films from before 1970', tiers: [5, 20, 50, 100], value: (f) => f.movies.filter((m) => m.year && m.year < '1970').length },
-  { id: 'silent', group: 'Eras and lengths', emoji: '🤐', name: 'Silent Treatment', what: 'films from before 1930', tiers: [1, 3, 10, 25], value: (f) => f.movies.filter((m) => m.year && m.year < '1930').length },
-  { id: 'epics', group: 'Eras and lengths', emoji: '🏔️', name: 'Epic Endurance', what: 'films of 2½ hours or more', tiers: [5, 20, 50, 100], value: (f) => f.movies.filter((m) => m.runtime >= 150).length },
-  { id: 'shorts', group: 'Eras and lengths', emoji: '⚡', name: 'Short and Sweet', what: 'films under 90 minutes', tiers: [10, 40, 100, 200], value: (f) => f.movies.filter((m) => m.runtime && m.runtime < 90).length },
-  { id: 'long-haul', group: 'Eras and lengths', emoji: '🚂', name: 'Long Haul', what: 'shows with 100+ episodes seen', tiers: [1, 3, 6, 12], value: (f) => f.shows.filter((x) => x.p.episodesSeen >= 100).length },
+  { id: 'decades', group: 'Eras and lengths', emoji: '🕰️', name: 'Through the Decades', what: 'decades covered', tiers: [4, 6, 8, 10, 11, 12], value: (f) => f.decades },
+  { id: 'classics', group: 'Eras and lengths', emoji: '🎞️', name: 'Golden Oldies', what: 'films from before 1970', tiers: [10, 50, 100, 250, 400, 600], value: (f) => f.movies.filter((m) => m.year && m.year < '1970').length },
+  { id: 'silent', group: 'Eras and lengths', emoji: '🤐', name: 'Silent Treatment', what: 'films from before 1930', tiers: [1, 5, 15, 30, 50, 80], value: (f) => f.movies.filter((m) => m.year && m.year < '1930').length },
+  { id: 'epics', group: 'Eras and lengths', emoji: '🏔️', name: 'Epic Endurance', what: 'films of 2½ hours or more', tiers: [10, 40, 100, 200, 300, 450], value: (f) => f.movies.filter((m) => m.runtime >= 150).length },
+  { id: 'shorts', group: 'Eras and lengths', emoji: '⚡', name: 'Short and Sweet', what: 'films under 90 minutes', tiers: [25, 100, 250, 500, 800, 1200], value: (f) => f.movies.filter((m) => m.runtime && m.runtime < 90).length },
+  { id: 'long-haul', group: 'Eras and lengths', emoji: '🚂', name: 'Long Haul', what: 'shows with 100+ episodes seen', tiers: [1, 3, 6, 12, 20, 30], value: (f) => f.shows.filter((x) => x.p.episodesSeen >= 100).length },
 
   // Habits (these need dated watches)
-  { id: 'streak', group: 'Habits', emoji: '🔥', name: 'On a Roll', what: 'days in a row with a watch', tiers: [3, 7, 14, 30], dated: true, value: (f) => f.streak },
-  { id: 'marathon', group: 'Habits', emoji: '🏃', name: 'Movie Marathon', what: 'films in one day', tiers: [2, 3, 4, 5], dated: true, value: (f) => f.maxFilmsDay },
-  { id: 'binge', group: 'Habits', emoji: '🛋️', name: 'Just One More', what: 'episodes in one day', tiers: [5, 10, 20, 40], dated: true, value: (f) => f.maxEpsDay },
-  { id: 'month', group: 'Habits', emoji: '📅', name: 'Big Month', what: 'films in one month', tiers: [8, 15, 25, 40], dated: true, value: (f) => f.maxFilmsMonth },
-  { id: 'cinema', group: 'Habits', emoji: '🎟️', name: 'Big Screen', what: 'cinema trips', tiers: [5, 20, 50, 100], dated: true, value: (f) => f.cinema },
-  { id: 'fresh', group: 'Habits', emoji: '🆕', name: 'Opening Week', what: 'films watched within 45 days of release', tiers: [3, 10, 25, 50], dated: true, value: (f) => f.fresh },
-  { id: 'company', group: 'Habits', emoji: '👯', name: 'Watch Party', what: 'watches with someone', tiers: [5, 25, 75, 150], dated: true, value: (f) => f.company },
-  { id: 'rewatch', group: 'Habits', emoji: '🔁', name: 'Again!', what: 'rewatches', tiers: [5, 25, 60, 120], value: (f) => f.rewatches },
-  { id: 'comfort', group: 'Habits', emoji: '🧸', name: 'Comfort Film', what: 'views of one favourite film', tiers: [3, 5, 10, 20], value: (f) => f.mostViews },
+  { id: 'streak', group: 'Habits', emoji: '🔥', name: 'On a Roll', what: 'days in a row with a watch', tiers: [3, 7, 14, 30, 60, 100], dated: true, value: (f) => f.streak },
+  { id: 'marathon', group: 'Habits', emoji: '🏃', name: 'Movie Marathon', what: 'films in one day', tiers: [2, 3, 4, 5, 6, 7], dated: true, value: (f) => f.maxFilmsDay },
+  { id: 'binge', group: 'Habits', emoji: '🛋️', name: 'Just One More', what: 'episodes in one day', tiers: [3, 5, 8, 12, 16, 20], dated: true, value: (f) => f.maxEpsDay },
+  { id: 'month', group: 'Habits', emoji: '📅', name: 'Big Month', what: 'films in one month', tiers: [5, 10, 15, 20, 30, 45], dated: true, value: (f) => f.maxFilmsMonth },
+  { id: 'cinema', group: 'Habits', emoji: '🎟️', name: 'Big Screen', what: 'cinema trips', tiers: [5, 25, 75, 150, 300, 500], dated: true, value: (f) => f.cinema },
+  { id: 'fresh', group: 'Habits', emoji: '🆕', name: 'Opening Week', what: 'films watched within 45 days of release', tiers: [3, 10, 25, 50, 100, 200], dated: true, value: (f) => f.fresh },
+  { id: 'company', group: 'Habits', emoji: '👯', name: 'Watch Party', what: 'watches with someone', tiers: [5, 25, 75, 150, 300, 500], dated: true, value: (f) => f.company },
+  { id: 'rewatch', group: 'Habits', emoji: '🔁', name: 'Again!', what: 'rewatches', tiers: [10, 50, 150, 300, 500, 800], value: (f) => f.rewatches },
+  { id: 'comfort', group: 'Habits', emoji: '🧸', name: 'Comfort Film', what: 'views of one favourite film', tiers: [3, 5, 10, 15, 25, 50], value: (f) => f.mostViews },
 
   // Collecting
-  { id: 'completionist', group: 'Collecting', emoji: '🏆', name: 'Completionist', what: 'collections completed', tiers: [1, 5, 12, 25], value: (f) => f.completed },
-  { id: 'auteur', group: 'Collecting', emoji: '🎬', name: 'Auteur Hunter', what: 'directors with 5+ films seen', tiers: [1, 5, 12, 25], value: (f) => f.auteurs },
+  { id: 'completionist', group: 'Collecting', emoji: '🏆', name: 'Completionist', what: 'collections completed', tiers: [1, 5, 15, 30, 50, 80], value: (f) => f.completed },
+  { id: 'auteur', group: 'Collecting', emoji: '🎬', name: 'Auteur Hunter', what: 'directors with 5+ films seen', tiers: [1, 5, 15, 30, 50, 75], value: (f) => f.auteurs },
 ];
 
 export const GROUPS = [...new Set(BADGES.map((b) => b.group))];

@@ -58,7 +58,7 @@ year in review (`#/review/2026`). Undated "seen" items count in all time only.
   from TMDB keywords, studios, people or a fixed title list. Finished
   collections move to a **Completed** tab.
 - **Badges** (#/badges): tiered achievements (bronze, silver, gold,
-  platinum) for totals, genres, themes like superheroes, world cinema, eras,
+  platinum, diamond, legend; the top tiers are meant to take years) for totals, genres, themes like superheroes, world cinema, eras,
   habits and collecting. They are computed from the log, so nothing extra is
   synced. Movies get a few theme keywords saved with them for this; older
   entries are filled in the background.
