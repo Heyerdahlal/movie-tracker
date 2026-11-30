@@ -6,6 +6,7 @@
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as stats from './stats.js';
+import * as themes from './themes.js';
 import { app, esc, plural, poster, toast, errorText, ensureShow, fmtDate, linkFor, keyMissingBanner } from './ui.js';
 
 const THIS_YEAR = new Date().getFullYear();
@@ -312,16 +313,16 @@ function franchises(box, view) {
 // ---- Cached member lists for collections (on this device only) -----------------
 
 const CACHE_DAYS = 7;
-function collCache(id) {
+export function collCache(id) {
   try {
     const v = JSON.parse(localStorage.getItem(`coll:${id}`) || 'null');
     return v;
   } catch { return null; }
 }
-function setCollCache(id, v) { try { localStorage.setItem(`coll:${id}`, JSON.stringify({ ...v, at: Date.now() })); } catch {} }
+export function setCollCache(id, v) { try { localStorage.setItem(`coll:${id}`, JSON.stringify({ ...v, at: Date.now() })); } catch {} }
 const collTotal = (id) => collCache(id)?.keys?.length || 0;
 
-function personList(p, role, kind) {
+export function personList(p, role, kind) {
   const t = today();
   const crew = kind === 'movie' ? p.movieCrew : p.tvCrew;
   const cast = kind === 'movie' ? p.movieCast : p.tvCast;
@@ -340,7 +341,7 @@ function personList(p, role, kind) {
 }
 
 // Titles most people would count: enough votes on TMDB, or ones you've seen.
-const major = (list) => list.filter((c) => c.votes >= 15 || isSeen(keyOf(c)));
+export const major = (list) => list.filter((c) => c.votes >= 15 || isSeen(keyOf(c)));
 
 async function membersOf(c, { force = false } = {}) {
   const cached = collCache(c.id);
@@ -354,6 +355,9 @@ async function membersOf(c, { force = false } = {}) {
     const p = await tmdb.person(c.ref);
     keys = major(personList(p, c.role, 'movie').all).map(keyOf);
     posterPath = p.profilePath; name = p.name;
+  } else if (c.type === 'theme') {
+    const t = themes.getTheme(c.ref);
+    if (t) ({ keys, posterPath, name } = await themes.themeMembers(t));
   } else if (c.type === 'top') {
     const list = c.ref === 'shows' ? await tmdb.topList('tv', 100) : await tmdb.topList('movie', 250);
     keys = list.map(keyOf);
@@ -458,37 +462,65 @@ function progressOf(keys) {
   return { seen, total: keys.length };
 }
 
-const collHref = (c) => (c.type === 'franchise' ? `#/collection/${c.ref}` : c.type === 'person' ? `#/person/${c.ref}?r=${c.role}&k=movie` : c.ref === 'shows' ? '#/browse?k=tv&l=top' : '#/browse?k=movie&l=top');
+const collHref = (c) => (c.type === 'theme' ? `#/theme/${c.ref}` : c.type === 'franchise' ? `#/collection/${c.ref}` : c.type === 'person' ? `#/person/${c.ref}?r=${c.role}&k=movie` : c.ref === 'shows' ? '#/browse?k=tv&l=top' : '#/browse?k=movie&l=top');
 
 const tried = new Set(); // asked TMDB this session already
 
+let collTab = 'active'; // In progress or Completed, for this visit
+let themeGroup = themes.GROUPS[0];
+
+export function completedCollections() {
+  return db.trackedCollections().filter((c) => { const x = collCache(c.id); return x && x.keys.length && progressOf(x.keys).seen >= x.keys.length; });
+}
+
 export function collectionsBody(view) {
   const tracked = db.trackedCollections();
+  const prOf = (c) => { const cache = collCache(c.id); return cache ? progressOf(cache.keys) : null; };
+  const isDone = (c) => { const pr = prOf(c); return !!(pr && pr.total && pr.seen >= pr.total); };
+  const done = tracked.filter(isDone);
+  const active = tracked.filter((c) => !isDone(c))
+    .sort((a, b) => { const p = prOf(a), q = prOf(b); return (q && q.total ? q.seen / q.total : -1) - (p && p.total ? p.seen / p.total : -1); });
+  if (!done.length) collTab = 'active';
+  const shown = collTab === 'done' ? done : active;
   const mine = myFranchises().filter((f) => !db.isTracked(db.collectionId('franchise', f.id)));
   const people = stats.compute('all').directors.filter((d) => d.titles >= 2 && typeof d.key === 'number' && !db.isTracked(db.collectionId('person', d.key, 'directing'))).slice(0, 8);
   const row = (c) => {
     const cache = collCache(c.id);
     const pr = cache ? progressOf(cache.keys) : null;
     const pct = pr && pr.total ? Math.round((100 * pr.seen) / pr.total) : 0;
-    return `<li class="coll"><a href="${collHref(c)}">
-      ${cache?.posterPath ? `<img class="coll-img" src="${tmdb.img(cache.posterPath, 'w154')}" alt="" loading="lazy">` : `<span class="coll-img poster-blank">${c.type === 'top' ? '★' : ''}</span>`}
+    const t = c.type === 'theme' ? themes.getTheme(c.ref) : null;
+    const complete = pr && pr.total && pr.seen >= pr.total;
+    return `<li class="coll ${complete ? 'complete' : ''}"><a href="${collHref(c)}">
+      ${t ? `<span class="coll-img poster-blank theme-emoji">${t.emoji}</span>` : cache?.posterPath ? `<img class="coll-img" src="${tmdb.img(cache.posterPath, 'w154')}" alt="" loading="lazy">` : `<span class="coll-img poster-blank">${c.type === 'top' ? '★' : ''}</span>`}
       <span class="coll-text"><b>${esc(c.name)}</b>
-        ${pr ? `<span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${pr.seen.toLocaleString()} of ${pr.total.toLocaleString()} seen · ${pct}%${pr.seen >= pr.total && pr.total ? ' 🎉' : ''}</span>` : '<span class="muted small">Counting…</span>'}
+        ${pr ? `<span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${pr.seen.toLocaleString()} of ${pr.total.toLocaleString()} seen · ${complete ? 'Complete 🎉' : `${pct}% · ${(pr.total - pr.seen).toLocaleString()} to go`}</span>` : '<span class="muted small">Counting…</span>'}
       </span></a>
       <button type="button" class="link small" data-untrack="${esc(c.id)}" aria-label="Stop tracking ${esc(c.name)}">Remove</button></li>`;
   };
+  const groupThemes = themes.THEMES.filter((t) => t.group === themeGroup);
   const html = `
-    <p class="muted small">Franchises, directors, actors and top lists you're working through. Add more from any franchise or person page, or from Catch up.</p>
-    ${tracked.length ? `<ul class="coll-list tracked">${tracked.map(row).join('')}</ul>` : '<section class="empty-hero"><p>Nothing tracked yet. Track a franchise, a director, or the Top 250 to see your progress through it here.</p></section>'}
+    <p class="muted small">Franchises, directors, themes and top lists you're working through. Finish one and it moves to <b>Completed</b>.</p>
+    ${tracked.length ? `<div class="filter-row" role="group" aria-label="Show">
+        <button type="button" class="chip ${collTab === 'active' ? 'sel' : ''}" data-colltab="active" aria-pressed="${collTab === 'active'}">In progress ${active.length}</button>
+        <button type="button" class="chip ${collTab === 'done' ? 'sel' : ''}" data-colltab="done" aria-pressed="${collTab === 'done'}" ${done.length ? '' : 'disabled'}>🏁 Completed ${done.length}</button>
+      </div>
+      ${shown.length ? `<ul class="coll-list tracked">${shown.map(row).join('')}</ul>` : '<p class="muted">Everything you track is complete. Pick a new one below!</p>'}`
+    : '<section class="empty-hero"><p>Nothing tracked yet. Pick a themed collection below, or track a franchise, a director, or the Top 250 to see your progress through it here.</p></section>'}
     <div class="row add-colls">
       ${!db.isTracked('top:movies') ? '<button type="button" class="btn" data-track-top="movies">+ Top 250 movies</button>' : ''}
       ${!db.isTracked('top:shows') ? '<button type="button" class="btn" data-track-top="shows">+ Top 100 shows</button>' : ''}
       <a class="btn" href="#/browse?l=series">+ Find a franchise</a>
     </div>
+    <section class="suggest"><h2>Suggested collections <span class="count">${themes.THEMES.length}</span></h2>
+      <div class="filter-row" role="group" aria-label="Theme group">${themes.GROUPS.map((g) => `<button type="button" class="chip ${g === themeGroup ? 'sel' : ''}" data-tgroup="${esc(g)}" aria-pressed="${g === themeGroup}">${esc(g)}</button>`).join('')}</div>
+      <div class="theme-grid">${groupThemes.map((t) => themes.themeCard(t, prOf({ id: db.collectionId('theme', t.id) }))).join('')}</div>
+    </section>
     ${mine.length ? `<section><h2>Franchises you've started</h2><ul class="coll-list">${mine.map((f) => `<li><a href="#/collection/${f.id}"><b>${esc(f.name)}</b><span class="muted small">${plural(f.seen, 'film')} seen${collTotal(`franchise:${f.id}`) ? ` of ${collTotal(`franchise:${f.id}`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}
     ${people.length ? `<section><h2>Directors you keep coming back to</h2><ul class="coll-list">${people.map((d) => `<li><a href="#/person/${d.key}?r=directing&k=movie"><b>${esc(d.label)}</b><span class="muted small">${plural(d.titles, 'film')} seen${collTotal(`person:${d.key}:directing`) ? ` of ${collTotal(`person:${d.key}:directing`)}` : ''}</span></a></li>`).join('')}</ul></section>` : ''}`;
 
   const bind = (root, rerender) => {
+    root.querySelectorAll('[data-colltab]').forEach((b) => (b.onclick = () => { collTab = b.dataset.colltab; rerender(); }));
+    root.querySelectorAll('[data-tgroup]').forEach((b) => (b.onclick = () => { themeGroup = b.dataset.tgroup; rerender(); }));
     root.querySelectorAll('[data-untrack]').forEach((b) => (b.onclick = () => {
       const c = db.getState().collections[b.dataset.untrack];
       db.untrack(b.dataset.untrack);

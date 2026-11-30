@@ -1,0 +1,295 @@
+// Achievements: badges with bronze, silver, gold and platinum tiers.
+//
+// Everything is worked out from the log on demand, so nothing new is stored
+// or synced. Movies marked "seen sometime" count just like dated watches; only
+// badges about days, streaks and company need dates, because those facts only
+// exist in the diary.
+//
+// Which tiers this device has already celebrated is kept in localStorage, so
+// a newly reached tier gets a toast once.
+
+import * as db from './db.js';
+import * as tmdb from './tmdb.js';
+import * as stats from './stats.js';
+import { completedCollections } from './browse.js';
+import { app, esc, toast, plural } from './ui.js';
+
+export const TIERS = ['Bronze', 'Silver', 'Gold', 'Platinum'];
+const MEDAL = ['🥉', '🥈', '🥇', '💎'];
+
+// ---- Facts the badges are counted from ----------------------------------------
+
+const pad = (n) => String(n).padStart(2, '0');
+const dayStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const daysBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5;
+
+function facts() {
+  const s = db.getState();
+  const c = db.counts();
+  const movieIds = [...db.watchedIds()];
+  const movies = movieIds.map((id) => s.movies[id]).filter(Boolean);
+  const has = (m, g) => (m.genres || []).includes(g);
+  const kw = (m, re) => (m.kw || []).some((k) => re.test(k));
+
+  // Shows with at least one episode seen.
+  const shows = [...db.showIds()].map((key) => ({ key, m: s.movies[key], p: db.showProgress(key) })).filter((x) => x.m && x.p.started);
+  const anime = (m) => has(m, 'Animation') && m.originalLanguage === 'ja';
+
+  // Views of each movie: "seen sometime" counts as one, then every dated watch.
+  const views = new Map();
+  for (const id of movieIds) views.set(id, s.library[id]?.seen ? 1 : 0);
+  const movieWatches = s.watches.filter((w) => !db.isTv(w.movieId));
+  for (const w of movieWatches) views.set(w.movieId, (views.get(w.movieId) || 0) + 1);
+  let rewatches = 0, mostViews = 0;
+  for (const v of views.values()) { rewatches += Math.max(0, v - 1); mostViews = Math.max(mostViews, v); }
+
+  // Per day and per month counts from the diary.
+  const filmsPerDay = new Map(), epsPerDay = new Map(), filmsPerMonth = new Map();
+  for (const w of s.watches) {
+    if (!w.date) continue;
+    if (db.isTv(w.movieId)) epsPerDay.set(w.date, (epsPerDay.get(w.date) || 0) + db.rangeSize(w.eps));
+    else { filmsPerDay.set(w.date, (filmsPerDay.get(w.date) || 0) + 1); filmsPerMonth.set(w.date.slice(0, 7), (filmsPerMonth.get(w.date.slice(0, 7)) || 0) + 1); }
+  }
+  const max = (m) => Math.max(0, ...m.values());
+  const streak = stats.streaks(s.watches.map((w) => w.date).filter(Boolean), dayStr(new Date())).best.length;
+
+  // Directors with five or more of their films seen.
+  const byDirector = new Map();
+  for (const m of movies) for (const d of m.directors || []) byDirector.set(d.id ?? d.name, (byDirector.get(d.id ?? d.name) || 0) + 1);
+
+  const langs = new Set(), countries = new Set(), decades = new Set();
+  for (const m of [...movies, ...shows.map((x) => x.m)]) {
+    if (m.originalLanguage) langs.add(m.originalLanguage);
+    for (const k of m.countries || []) countries.add(k);
+  }
+  for (const m of movies) if (m.year) decades.add(m.year.slice(0, 3));
+
+  const rated = Object.values(s.library).filter((e) => e.rating);
+  let animeEps = 0;
+  for (const x of shows) if (anime(x.m)) animeEps += x.p.episodesSeen;
+
+  return {
+    c, movies, shows, has, kw, anime, rewatches, mostViews, streak, animeEps,
+    genre: (g) => movies.filter((m) => has(m, g)).length,
+    keyword: (re) => movies.filter((m) => kw(m, re)).length,
+    maxFilmsDay: max(filmsPerDay), maxEpsDay: max(epsPerDay), maxFilmsMonth: max(filmsPerMonth),
+    cinema: s.watches.filter((w) => w.where === 'cinema').length,
+    company: s.watches.filter((w) => (w.with || []).length).length,
+    fresh: movieWatches.filter((w) => { const r = s.movies[w.movieId]?.releaseDate; return r && w.date && daysBetween(r, w.date) >= -1 && daysBetween(r, w.date) <= 45; }).length,
+    auteurs: [...byDirector.values()].filter((n) => n >= 5).length,
+    langs: langs.size, countries: countries.size, decades: decades.size,
+    rated: rated.length, fiveStar: rated.filter((e) => e.rating >= 5).length,
+    missingKw: movies.filter((m) => m.kw === undefined).length,
+    completed: completedCollections().length,
+    withCreator: (re) => movies.filter((m) => (m.writers || []).some((p) => re.test(p.name))).length,
+    studio: (re) => movies.filter((m) => (m.companies || []).some((n) => re.test(n))).length,
+  };
+}
+
+// ---- The badges ----------------------------------------------------------------
+// tiers: what it takes for bronze, silver, gold and platinum.
+// kw: the badge reads TMDB keywords, which older log entries get in the background.
+
+const G = (genre) => (f) => f.genre(genre);
+
+export const BADGES = [
+  // Milestones
+  { id: 'films', group: 'Milestones', emoji: '🎬', name: 'Film Buff', what: 'movies seen', tiers: [25, 100, 500, 1000], value: (f) => f.c.moviesSeen },
+  { id: 'episodes', group: 'Milestones', emoji: '📺', name: 'Binge Machine', what: 'episodes seen', tiers: [100, 500, 2000, 5000], value: (f) => f.c.episodesSeen },
+  { id: 'hours', group: 'Milestones', emoji: '⏱️', name: 'Time Well Spent', what: 'hours watched', tiers: [100, 500, 1500, 4000], value: (f) => f.c.hours },
+  { id: 'finished', group: 'Milestones', emoji: '🏁', name: 'Finisher', what: 'shows finished', tiers: [5, 15, 40, 100], value: (f) => f.c.showsFinished },
+  { id: 'started', group: 'Milestones', emoji: '🍿', name: 'Pilot Season', what: 'shows started', tiers: [10, 30, 75, 150], value: (f) => f.shows.length },
+  { id: 'diary', group: 'Milestones', emoji: '📔', name: 'Dear Diary', what: 'diary entries', tiers: [25, 100, 365, 1000], value: (f) => f.c.diaryEntries },
+  { id: 'rated', group: 'Milestones', emoji: '⭐', name: 'Critic', what: 'titles rated', tiers: [25, 100, 300, 750], value: (f) => f.rated },
+  { id: 'five-star', group: 'Milestones', emoji: '🌟', name: 'Hall of Fame', what: 'five star ratings', tiers: [5, 15, 40, 100], value: (f) => f.fiveStar },
+
+  // Genres
+  { id: 'superhero', group: 'Genres', emoji: '🦸', name: 'Superhero', what: 'superhero movies', tiers: [10, 25, 50, 100], kw: true, value: (f) => f.keyword(/superhero/) },
+  { id: 'horror', group: 'Genres', emoji: '👻', name: 'Horror Hound', what: 'horror movies', tiers: [10, 30, 75, 150], value: G('Horror') },
+  { id: 'scifi', group: 'Genres', emoji: '🛸', name: 'Spaced Out', what: 'sci-fi movies', tiers: [10, 30, 75, 150], value: G('Science Fiction') },
+  { id: 'action', group: 'Genres', emoji: '💥', name: 'Action Hero', what: 'action movies', tiers: [15, 50, 120, 250], value: G('Action') },
+  { id: 'comedy', group: 'Genres', emoji: '😂', name: 'Laugh Track', what: 'comedies', tiers: [15, 50, 120, 250], value: G('Comedy') },
+  { id: 'drama', group: 'Genres', emoji: '🎭', name: 'Drama Club', what: 'dramas', tiers: [25, 75, 200, 400], value: G('Drama') },
+  { id: 'thriller', group: 'Genres', emoji: '😰', name: 'Edge of Your Seat', what: 'thrillers', tiers: [10, 40, 100, 200], value: G('Thriller') },
+  { id: 'crime', group: 'Genres', emoji: '🕵️', name: 'Case Closed', what: 'crime and mystery movies', tiers: [10, 40, 100, 200], value: (f) => f.movies.filter((m) => f.has(m, 'Crime') || f.has(m, 'Mystery')).length },
+  { id: 'romance', group: 'Genres', emoji: '💘', name: 'Hopeless Romantic', what: 'romance movies', tiers: [10, 25, 60, 120], value: G('Romance') },
+  { id: 'fantasy', group: 'Genres', emoji: '🧙', name: 'Dragon Slayer', what: 'fantasy movies', tiers: [10, 25, 60, 120], value: G('Fantasy') },
+  { id: 'animation', group: 'Genres', emoji: '🎨', name: 'Drawn In', what: 'animated movies', tiers: [10, 30, 75, 150], value: G('Animation') },
+  { id: 'family', group: 'Genres', emoji: '👨‍👩‍👧', name: 'Family Night', what: 'family movies', tiers: [10, 30, 75, 150], value: G('Family') },
+  { id: 'war', group: 'Genres', emoji: '🎖️', name: 'Tour of Duty', what: 'war movies', tiers: [5, 15, 35, 70], value: G('War') },
+  { id: 'western', group: 'Genres', emoji: '🤠', name: 'Into the West', what: 'westerns', tiers: [3, 10, 25, 50], value: G('Western') },
+  { id: 'history', group: 'Genres', emoji: '📜', name: 'History Buff', what: 'history movies', tiers: [5, 15, 40, 80], value: G('History') },
+  { id: 'music', group: 'Genres', emoji: '🎸', name: 'Encore', what: 'music movies', tiers: [5, 15, 35, 70], value: G('Music') },
+  { id: 'documentary', group: 'Genres', emoji: '🎙️', name: 'True Story Seeker', what: 'documentaries', tiers: [5, 20, 50, 100], value: G('Documentary') },
+
+  // Themes
+  { id: 'zombies', group: 'Themes', emoji: '🧟', name: 'Zombie Survivor', what: 'zombie movies', tiers: [5, 15, 30, 60], kw: true, value: (f) => f.keyword(/zombie/) },
+  { id: 'time-travel', group: 'Themes', emoji: '⏳', name: 'Time Traveller', what: 'time travel movies', tiers: [5, 15, 30, 50], kw: true, value: (f) => f.keyword(/time travel/) },
+  { id: 'cult', group: 'Themes', emoji: '🕯️', name: 'Cult Following', what: 'cult films', tiers: [5, 20, 50, 100], kw: true, value: (f) => f.keyword(/cult film/) },
+  { id: 'vampires', group: 'Themes', emoji: '🧛', name: 'Night Stalker', what: 'vampire movies', tiers: [3, 10, 20, 40], kw: true, value: (f) => f.keyword(/vampire/) },
+  { id: 'heists', group: 'Themes', emoji: '💰', name: 'The Big Score', what: 'heist movies', tiers: [5, 15, 30, 50], kw: true, value: (f) => f.keyword(/heist/) },
+  { id: 'monsters', group: 'Themes', emoji: '🦖', name: 'Creature Feature', what: 'dinosaur and kaiju movies', tiers: [3, 10, 20, 40], kw: true, value: (f) => f.keyword(/dinosaur|kaiju|giant monster/) },
+  { id: 'martial-arts', group: 'Themes', emoji: '🥋', name: 'Black Belt', what: 'martial arts movies', tiers: [5, 15, 35, 70], kw: true, value: (f) => f.keyword(/martial arts|samurai/) },
+  { id: 'dystopia', group: 'Themes', emoji: '🏙️', name: 'Bleak Future', what: 'dystopian movies', tiers: [5, 15, 30, 60], kw: true, value: (f) => f.keyword(/dystopia/) },
+  { id: 'robots', group: 'Themes', emoji: '🦾', name: 'Ghost in the Machine', what: 'robot and AI movies', tiers: [5, 15, 30, 50], kw: true, value: (f) => f.keyword(/robot|artificial intelligence/) },
+  { id: 'christmas', group: 'Themes', emoji: '🎄', name: 'Holiday Spirit', what: 'Christmas movies', tiers: [3, 10, 25, 50], kw: true, value: (f) => f.keyword(/christmas/) },
+  { id: 'books', group: 'Themes', emoji: '📖', name: 'Bookworm', what: 'movies based on a book', tiers: [10, 40, 100, 200], kw: true, value: (f) => f.keyword(/based on (novel|book)/) },
+  { id: 'comics', group: 'Themes', emoji: '💬', name: 'Panel to Screen', what: 'movies based on comics or manga', tiers: [10, 30, 75, 150], kw: true, value: (f) => f.keyword(/based on (comic|manga)/) },
+  { id: 'true-story', group: 'Themes', emoji: '📰', name: 'Based on Real Events', what: 'true story movies', tiers: [10, 30, 75, 150], kw: true, value: (f) => f.keyword(/based on true story/) },
+  { id: 'king', group: 'Themes', emoji: '🎈', name: 'King of Horror', what: 'Stephen King adaptations', tiers: [3, 10, 20, 35], value: (f) => f.withCreator(/^Stephen King$/) },
+  { id: 'ghibli', group: 'Themes', emoji: '🌳', name: 'Spirited Away', what: 'Studio Ghibli films', tiers: [3, 8, 15, 22], value: (f) => f.studio(/Studio Ghibli/i) },
+  { id: 'pixar', group: 'Themes', emoji: '💡', name: 'To Infinity', what: 'Pixar films', tiers: [5, 12, 20, 28], value: (f) => f.studio(/^Pixar/i) },
+
+  // Around the world
+  { id: 'anime', group: 'Around the world', emoji: '🍥', name: 'Otaku', what: 'anime films and series', tiers: [5, 25, 75, 150], value: (f) => f.movies.filter(f.anime).length + f.shows.filter((x) => f.anime(x.m)).length },
+  { id: 'anime-eps', group: 'Around the world', emoji: '🍜', name: 'Filler Survivor', what: 'anime episodes', tiers: [100, 500, 1500, 4000], value: (f) => f.animeEps },
+  { id: 'kdrama', group: 'Around the world', emoji: '🫶', name: 'Hallyu Wave', what: 'K-dramas started', tiers: [3, 10, 25, 50], value: (f) => f.shows.filter((x) => x.m.originalLanguage === 'ko').length },
+  { id: 'korean-film', group: 'Around the world', emoji: '🇰🇷', name: 'K-Cinema', what: 'Korean films', tiers: [3, 10, 25, 50], value: (f) => f.movies.filter((m) => m.originalLanguage === 'ko').length },
+  { id: 'subtitles', group: 'Around the world', emoji: '🔤', name: 'Subtitles On', what: 'films not in English', tiers: [10, 50, 150, 300], value: (f) => f.movies.filter((m) => m.originalLanguage && m.originalLanguage !== 'en').length },
+  { id: 'languages', group: 'Around the world', emoji: '🗣️', name: 'Polyglot', what: 'languages watched in', tiers: [5, 10, 20, 30], value: (f) => f.langs },
+  { id: 'countries', group: 'Around the world', emoji: '🌍', name: 'Globetrotter', what: 'countries watched from', tiers: [10, 25, 45, 70], value: (f) => f.countries },
+  { id: 'norwegian', group: 'Around the world', emoji: '🇳🇴', name: 'Hjemme', what: 'Norwegian films and shows', tiers: [3, 10, 25, 50], value: (f) => f.movies.filter((m) => m.originalLanguage === 'no' || m.originalLanguage === 'nb').length + f.shows.filter((x) => ['no', 'nb'].includes(x.m.originalLanguage)).length },
+
+  // Eras and lengths
+  { id: 'decades', group: 'Eras and lengths', emoji: '🕰️', name: 'Through the Decades', what: 'decades covered', tiers: [4, 6, 8, 10], value: (f) => f.decades },
+  { id: 'classics', group: 'Eras and lengths', emoji: '🎞️', name: 'Golden Oldies', what: 'films from before 1970', tiers: [5, 20, 50, 100], value: (f) => f.movies.filter((m) => m.year && m.year < '1970').length },
+  { id: 'silent', group: 'Eras and lengths', emoji: '🤐', name: 'Silent Treatment', what: 'films from before 1930', tiers: [1, 3, 10, 25], value: (f) => f.movies.filter((m) => m.year && m.year < '1930').length },
+  { id: 'epics', group: 'Eras and lengths', emoji: '🏔️', name: 'Epic Endurance', what: 'films of 2½ hours or more', tiers: [5, 20, 50, 100], value: (f) => f.movies.filter((m) => m.runtime >= 150).length },
+  { id: 'shorts', group: 'Eras and lengths', emoji: '⚡', name: 'Short and Sweet', what: 'films under 90 minutes', tiers: [10, 40, 100, 200], value: (f) => f.movies.filter((m) => m.runtime && m.runtime < 90).length },
+  { id: 'long-haul', group: 'Eras and lengths', emoji: '🚂', name: 'Long Haul', what: 'shows with 100+ episodes seen', tiers: [1, 3, 6, 12], value: (f) => f.shows.filter((x) => x.p.episodesSeen >= 100).length },
+
+  // Habits (these need dated watches)
+  { id: 'streak', group: 'Habits', emoji: '🔥', name: 'On a Roll', what: 'days in a row with a watch', tiers: [3, 7, 14, 30], dated: true, value: (f) => f.streak },
+  { id: 'marathon', group: 'Habits', emoji: '🏃', name: 'Movie Marathon', what: 'films in one day', tiers: [2, 3, 4, 5], dated: true, value: (f) => f.maxFilmsDay },
+  { id: 'binge', group: 'Habits', emoji: '🛋️', name: 'Just One More', what: 'episodes in one day', tiers: [5, 10, 20, 40], dated: true, value: (f) => f.maxEpsDay },
+  { id: 'month', group: 'Habits', emoji: '📅', name: 'Big Month', what: 'films in one month', tiers: [8, 15, 25, 40], dated: true, value: (f) => f.maxFilmsMonth },
+  { id: 'cinema', group: 'Habits', emoji: '🎟️', name: 'Big Screen', what: 'cinema trips', tiers: [5, 20, 50, 100], dated: true, value: (f) => f.cinema },
+  { id: 'fresh', group: 'Habits', emoji: '🆕', name: 'Opening Week', what: 'films watched within 45 days of release', tiers: [3, 10, 25, 50], dated: true, value: (f) => f.fresh },
+  { id: 'company', group: 'Habits', emoji: '👯', name: 'Watch Party', what: 'watches with someone', tiers: [5, 25, 75, 150], dated: true, value: (f) => f.company },
+  { id: 'rewatch', group: 'Habits', emoji: '🔁', name: 'Again!', what: 'rewatches', tiers: [5, 25, 60, 120], value: (f) => f.rewatches },
+  { id: 'comfort', group: 'Habits', emoji: '🧸', name: 'Comfort Film', what: 'views of one favourite film', tiers: [3, 5, 10, 20], value: (f) => f.mostViews },
+
+  // Collecting
+  { id: 'completionist', group: 'Collecting', emoji: '🏆', name: 'Completionist', what: 'collections completed', tiers: [1, 5, 12, 25], value: (f) => f.completed },
+  { id: 'auteur', group: 'Collecting', emoji: '🎬', name: 'Auteur Hunter', what: 'directors with 5+ films seen', tiers: [1, 5, 12, 25], value: (f) => f.auteurs },
+];
+
+export const GROUPS = [...new Set(BADGES.map((b) => b.group))];
+
+// tier: -1 for none yet, else the index into TIERS.
+function score(b, f) {
+  const value = b.value(f) || 0;
+  let tier = -1;
+  b.tiers.forEach((t, i) => { if (value >= t) tier = i; });
+  const next = b.tiers[tier + 1] ?? null;
+  const prev = tier >= 0 ? b.tiers[tier] : 0;
+  return { ...b, value, tier, next, pct: next == null ? 1 : Math.max(0, Math.min(1, (value - prev) / (next - prev))) };
+}
+
+let memo = null;
+db.onChange(() => { memo = null; });
+export function all() {
+  if (!memo) { const f = facts(); memo = { list: BADGES.map((b) => score(b, f)), missingKw: f.missingKw }; }
+  return memo;
+}
+
+export function summary() {
+  const { list } = all();
+  const tiers = list.reduce((n, b) => n + b.tier + 1, 0);
+  return { earned: list.filter((b) => b.tier >= 0).length, tiers, maxTiers: list.length * TIERS.length, total: list.length, byTier: TIERS.map((_, i) => list.filter((b) => b.tier === i).length) };
+}
+
+export function summaryLine() {
+  const s = summary();
+  return s.earned ? `${s.earned} of ${s.total} earned` : 'Unlock tiered badges';
+}
+
+// ---- Toasts for newly reached tiers -------------------------------------------
+
+const SEEN_KEY = 'badgeTiers';
+function seenTiers() { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || 'null'); } catch { return null; } }
+function saveTiers(map) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(map)); } catch {} }
+
+let timer;
+function checkNew() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    const now = Object.fromEntries(all().list.map((b) => [b.id, b.tier]));
+    const before = seenTiers();
+    saveTiers(before ? { ...before, ...Object.fromEntries(Object.entries(now).filter(([k, t]) => t > (before[k] ?? -1))) } : now);
+    if (!before) return; // first run on this device: no fanfare for old history
+    const up = all().list.filter((b) => b.tier > (before[b.id] ?? -1));
+    if (!up.length) return;
+    const best = up.sort((a, b) => b.tier - a.tier)[0];
+    toast(`${MEDAL[best.tier]} ${TIERS[best.tier]} badge: ${best.name}${up.length > 1 ? ` and ${up.length - 1} more` : ''}!`);
+    document.querySelector('[data-nav=badges]')?.setAttribute('data-badge', '★');
+  }, 1200);
+}
+db.onChange(checkNew);
+export function start() { checkNew(); }
+
+// ---- Badge page ------------------------------------------------------------------
+
+function medal(b, cls = '') {
+  return `<span class="medal ${cls} ${b.tier >= 0 ? `t${b.tier}` : 'locked'}" aria-hidden="true"><span>${b.emoji}</span></span>`;
+}
+
+function card(b) {
+  const tierName = b.tier >= 0 ? TIERS[b.tier] : 'Locked';
+  const nextLine = b.next == null
+    ? `<span class="badge-next done">All tiers earned</span>`
+    : `<span class="bar"><i style="width:${Math.round(b.pct * 100)}%"></i></span><span class="badge-next">${b.value.toLocaleString()} / ${b.next.toLocaleString()} for ${TIERS[b.tier + 1]} · ${(b.next - b.value).toLocaleString()} to go</span>`;
+  return `<li class="badge-card ${b.tier >= 0 ? `t${b.tier}` : 'locked'}">
+    ${medal(b)}
+    <div class="badge-body">
+      <div class="badge-top"><b>${esc(b.name)}</b><span class="tier-tag">${tierName}</span></div>
+      <span class="muted small">${b.value.toLocaleString()} ${esc(b.what)}${b.dated ? ' <span class="dated" title="Counts diary entries with a date">· dated</span>' : ''}</span>
+      ${nextLine}
+      <span class="pips" aria-label="Tiers: ${b.tiers.join(', ')}">${b.tiers.map((t, i) => `<i class="${i <= b.tier ? `on t${i}` : ''}" title="${TIERS[i]}: ${t.toLocaleString()}">${t.toLocaleString()}</i>`).join('')}</span>
+    </div>
+  </li>`;
+}
+
+let fillRunning = false;
+async function fillKeywords(view, onDone) {
+  if (fillRunning || !tmdb.hasKey()) return;
+  fillRunning = true;
+  try {
+    const { fillMovies } = await import('./alerts.js');
+    for (let i = 0; i < 20 && all().missingKw > 0; i++) { // up to 1,200 films, 60 at a time
+      const before = all().missingKw;
+      await fillMovies(60);
+      if (view.dead) break;
+      onDone();
+      if (all().missingKw >= before) break; // nothing changed: offline or key trouble
+    }
+  } finally { fillRunning = false; }
+}
+
+let filter = 'all';
+export function badgesView(view) {
+  document.querySelector('[data-nav=badges]')?.setAttribute('data-badge', '');
+  const render = () => {
+    const { list, missingKw } = all();
+    const s = summary();
+    const shown = filter === 'earned' ? list.filter((b) => b.tier >= 0) : filter === 'close' ? list.filter((b) => b.next != null).sort((a, b) => b.pct - a.pct).slice(0, 12) : list;
+    const groups = filter === 'close' ? [['Closest to the next tier', shown]] : GROUPS.map((g) => [g, shown.filter((b) => b.group === g)]).filter(([, l]) => l.length);
+    app.innerHTML = `<h1>Badges</h1>
+      <section class="badge-summary panel">
+        <div class="badge-score"><b>${s.tiers}</b><span class="muted small">of ${s.maxTiers} tiers</span></div>
+        <div class="badge-counts">${TIERS.map((t, i) => `<span class="medal-count t${i}"><span>${MEDAL[i]}</span><b>${s.byTier.slice(i).reduce((a, b) => a + b, 0)}</b><span class="muted small">${t}</span></span>`).join('')}</div>
+        <span class="bar big"><i style="width:${Math.round((100 * s.tiers) / s.maxTiers)}%"></i></span>
+        <p class="muted small">${s.earned} of ${s.total} badges unlocked. Everything you've seen counts, with or without a date. Badges marked <i>dated</i> count diary entries only.</p>
+      </section>
+      ${missingKw && tmdb.hasKey() ? `<p class="muted small" id="kwNote">Checking ${plural(missingKw, 'older film')} for superheroes, zombies and other themes…</p>` : ''}
+      <div class="filter-row" role="group" aria-label="Show">
+        ${[['all', 'All'], ['close', 'Almost there'], ['earned', 'Earned']].map(([k, l]) => `<button type="button" class="chip ${filter === k ? 'sel' : ''}" data-filter="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}
+      </div>
+      ${groups.map(([g, l]) => `<section><h2>${esc(g)} <span class="count">${l.filter((b) => b.tier >= 0).length}/${l.length}</span></h2><ul class="badge-grid">${l.map(card).join('')}</ul></section>`).join('') || '<p class="muted">No badges yet. Mark a few films as seen and they start rolling in.</p>'}`;
+    app.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => { filter = b.dataset.filter; render(); }));
+  };
+  let pending;
+  view.refresh = () => { clearTimeout(pending); pending = setTimeout(() => { if (!view.dead) render(); }, 300); };
+  render();
+  if (all().missingKw) fillKeywords(view, view.refresh);
+}

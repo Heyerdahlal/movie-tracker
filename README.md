@@ -50,6 +50,19 @@ year in review (`#/review/2026`). Undated "seen" items count in all time only.
   actors, the Top 250 movies or Top 100 shows and see progress bars.
 - **Lists** (Library → Lists): tags and custom lists, added from any title.
 
+## Themed collections and badges
+
+- **Suggested collections** (Library → Collections): about 80 themed ideas,
+  like cult classics per genre, Stephen King adaptations, Studio Ghibli,
+  Best Picture winners, essential anime and K-dramas. Each one is built live
+  from TMDB keywords, studios, people or a fixed title list. Finished
+  collections move to a **Completed** tab.
+- **Badges** (#/badges): tiered achievements (bronze, silver, gold,
+  platinum) for totals, genres, themes like superheroes, world cinema, eras,
+  habits and collecting. They are computed from the log, so nothing extra is
+  synced. Movies get a few theme keywords saved with them for this; older
+  entries are filled in the background.
+
 ## Where, with whom, goals, streaming and alerts
 
 - A dated watch can say where (cinema, home, friend's place...), what on
