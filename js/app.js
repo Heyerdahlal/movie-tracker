@@ -1328,7 +1328,7 @@ function settings(view) {
         <ol class="steps small">
           <li><b>Create the storage.</b> Open <a href="https://github.com/new?name=movie-tracker-data&visibility=private" target="_blank" rel="noopener">github.com/new</a>, name it <code>movie-tracker-data</code>, choose <b>Private</b>, and press <b>Create repository</b>.</li>
           <li><b>Create your sync code.</b> Open <a href="https://github.com/settings/personal-access-tokens/new?name=Reel+Log&amp;contents=write&amp;expires_in=none" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>. Name it <code>Reel Log</code>. Set Expiration to <b>No expiration</b>. Under Repository access choose <b>Only select repositories</b> and pick <code>movie-tracker-data</code>. Under Permissions, add <b>Contents</b> and set it to <b>Read and write</b>. Press <b>Generate token</b> and copy the code that starts with <code>github_pat_</code>.</li>
-          <li><b>Paste it here</b> and press Turn on. Do this once on each device.</li>
+          <li><b>Paste it here</b> and press Turn on. Do this once on each device. Your TMDB key comes along automatically.</li>
         </ol>
         <form id="syncForm" class="row">
           <input type="password" name="token" placeholder="Paste your sync code (github_pat_…)" autocomplete="off" aria-label="Sync code">
@@ -1340,7 +1340,7 @@ function settings(view) {
       ${syncPanel}
       <section class="panel">
         <h2>TMDB key</h2>
-        <p class="small">Movie and show search uses The Movie Database, which is free for personal use. Create an account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then copy the <b>API Read Access Token</b> (or API Key) from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> and paste it here. It's stored only on this device.</p>
+        <p class="small">Movie and show search uses The Movie Database, which is free for personal use. Create an account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then copy the <b>API Read Access Token</b> (or API Key) from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> and paste it here. ${sync.isOn() ? 'Sync is on, so it is also saved in your private storage repository and your other devices get it automatically.' : "It's stored only on this device until you turn on sync. Then it is saved with your log, and other devices get it automatically."}</p>
         <form id="keyForm" class="row">
           <input type="password" name="key" placeholder="Paste your TMDB token or key" value="${esc(tmdb.getKey())}" autocomplete="off" aria-label="TMDB key">
           <button class="btn primary" type="submit">Save</button>
@@ -1373,7 +1373,7 @@ function settings(view) {
       line.textContent = 'Checking with GitHub…';
       try {
         const repo = await sync.connect(new FormData(syncForm).get('token'));
-        toast(`Sync is on · ${plural(db.counts().moviesSeen, 'movie')} seen`);
+        toast(`Sync is on · ${plural(db.counts().moviesSeen, 'movie')} seen${tmdb.hasKey() ? ' · search is ready' : ''}`);
         render();
       } catch (err) {
         line.textContent = err.code === 'offline' ? "Couldn't reach GitHub. Check your connection and try again." : err.message;
@@ -1392,9 +1392,10 @@ function settings(view) {
       e.preventDefault();
       const status = app.querySelector('#keyStatus');
       tmdb.setKey(new FormData(e.target).get('key'));
+      sync.syncNow(); // share the new key (or its removal) with your other devices
       if (!tmdb.hasKey()) { status.textContent = 'Key removed.'; return; }
       status.textContent = 'Checking…';
-      try { await tmdb.search('Alien'); status.textContent = '✓ Key works. You can search now.'; alerts.refresh(); }
+      try { await tmdb.search('Alien'); status.textContent = `✓ Key works. You can search now.${sync.isOn() ? ' Your other devices will get it through sync.' : ''}`; alerts.refresh(); }
       catch (err) { status.textContent = err.message === 'BAD_KEY' ? 'TMDB rejected that key. Check you copied all of it.' : 'Saved, but TMDB could not be reached to check it.'; }
     });
     app.querySelector('#exportBtn').onclick = () => {
@@ -1437,6 +1438,14 @@ sync.onStatus((st) => {
   syncBadge.dataset.state = st.state;
   syncBadge.title = SYNC_LABEL[st.state];
   syncBadge.setAttribute('aria-label', SYNC_LABEL[st.state]);
+});
+
+// Your TMDB key arrived from another device: search works now, so redraw.
+sync.onSettings(() => {
+  if (current?.name === 'settings') return; // Settings redraws itself after turning sync on
+  toast('Your TMDB key arrived through sync. Search is ready.');
+  if (current?.name === 'home' || current?.name === 'search') route(); else current?.refresh?.();
+  alerts.refresh();
 });
 
 // ---- Start -----------------------------------------------------------------

@@ -1,6 +1,6 @@
 // Offline support: the app itself is cached so it opens without a connection.
 // Your log lives in IndexedDB and never goes through here.
-const VERSION = 'reel-log-v4';
+const VERSION = 'reel-log-v5';
 const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/db.js', 'js/tmdb.js', 'js/sync.js', 'js/stats.js', 'js/ui.js', 'js/context.js', 'js/browse.js', 'js/lists.js', 'js/alerts.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const IMAGES = 'reel-log-images';
 
