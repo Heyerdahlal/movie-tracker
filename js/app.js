@@ -935,7 +935,7 @@ function library(view, tab, params) {
     const s = db.getState();
     const c = db.counts();
     const tabs = `<div class="tabs" role="tablist">${Object.entries(TABS).map(([k, v]) => {
-      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : k === 'watchlist' ? c.watchlist : k === 'lists' ? db.allLists().length : db.trackedCollections().length;
+      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : k === 'watchlist' ? c.watchlist : k === 'lists' ? db.allLists().length : browseUi.liveTracked().length;
       return `<a role="tab" href="#/library/${k}" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}">${v}${n ? ` <span class="count">${n.toLocaleString()}</span>` : ''}</a>`;
     }).join('')}</div>`;
     const title = (id) => (s.movies[id]?.title || '').toLowerCase();

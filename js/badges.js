@@ -15,6 +15,18 @@ import * as tmdb from './tmdb.js';
 import * as stats from './stats.js';
 import { completedCollections } from './browse.js';
 import { app, esc, toast, plural } from './ui.js';
+import * as MW from './must-watch.js';
+
+// Films from the hand-picked lists, matched by title and year (no TMDB needed).
+const normTitle = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+function titleSet(...lists) {
+  const map = new Map();
+  for (const list of lists) for (const [t, y] of list) map.set(normTitle(t), [...(map.get(normTitle(t)) || []), y]);
+  return map;
+}
+const CULT_SET = titleSet(MW.CULT_HORROR, MW.CULT_SCIFI, MW.CULT_COMEDY, MW.CULT_ACTION, MW.CULT_FANTASY, MW.CULT_ASIA, MW.MIDNIGHT);
+const GREATS_SET = titleSet(MW.GREATS);
+const inSet = (set, m) => [m.title, m.originalTitle].some((t) => (set.get(normTitle(t)) || []).some((y) => Math.abs(y - Number(m.year)) <= 1));
 
 export const TIERS = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Legend'];
 const MEDAL = ['🥉', '🥈', '🥇', '💠', '💎', '👑'];
@@ -128,7 +140,8 @@ export const BADGES = [
   // Themes
   { id: 'zombies', group: 'Themes', emoji: '🧟', name: 'Zombie Survivor', what: 'zombie movies', tiers: [5, 15, 30, 60, 100, 150], kw: true, value: (f) => f.keyword(/zombie/) },
   { id: 'time-travel', group: 'Themes', emoji: '⏳', name: 'Time Traveller', what: 'time travel movies', tiers: [5, 15, 30, 60, 100, 150], kw: true, value: (f) => f.keyword(/time travel/) },
-  { id: 'cult', group: 'Themes', emoji: '🕯️', name: 'Cult Following', what: 'cult films', tiers: [5, 25, 75, 150, 250, 400], kw: true, value: (f) => f.keyword(/cult film/) },
+  { id: 'cult', group: 'Themes', emoji: '🕯️', name: 'Cult Following', what: 'films from the cult classics lists', tiers: [5, 20, 50, 100, 150, 200], value: (f) => f.movies.filter((m) => inSet(CULT_SET, m)).length },
+  { id: 'greats', group: 'Themes', emoji: '🎖️', name: 'Canon Club', what: 'of the all-time greats', tiers: [10, 25, 50, 75, 100, MW.GREATS.length], value: (f) => f.movies.filter((m) => inSet(GREATS_SET, m)).length },
   { id: 'vampires', group: 'Themes', emoji: '🧛', name: 'Night Stalker', what: 'vampire movies', tiers: [3, 10, 25, 50, 80, 120], kw: true, value: (f) => f.keyword(/vampire/) },
   { id: 'heists', group: 'Themes', emoji: '💰', name: 'The Big Score', what: 'heist movies', tiers: [5, 15, 35, 60, 100, 150], kw: true, value: (f) => f.keyword(/heist/) },
   { id: 'monsters', group: 'Themes', emoji: '🦖', name: 'Creature Feature', what: 'dinosaur and kaiju movies', tiers: [3, 10, 25, 50, 80, 120], kw: true, value: (f) => f.keyword(/dinosaur|kaiju|giant monster/) },

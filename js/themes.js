@@ -10,7 +10,7 @@ import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as MW from './must-watch.js';
 import { app, esc, toast, errorText } from './ui.js';
-import { seenGrid, bindGrid, paintGrid, progressLine, personList, major, setCollCache } from './browse.js';
+import { seenGrid, bindGrid, paintGrid, progressLine, personList, major, setCollCache, isSeen } from './browse.js';
 
 // kind: 'movie' (default), 'tv', or 'both' (person themes only).
 // n: how many titles make the collection.
@@ -18,22 +18,25 @@ import { seenGrid, bindGrid, paintGrid, progressLine, personList, major, setColl
 //    A keyword must match its name exactly, so a theme never quietly uses a
 //    look-alike keyword (like "cult" for "cult film").
 // titles: a hand-picked list of [title, year]; only: keep the titles it passes.
-// complete: a person theme lists everything, not only the well-known titles.
+// complete: an author theme: every adaptation you could realistically find,
+//   films with 100+ TMDB votes and series or mini-series based on their work,
+//   leaving out fan shorts, student films and one-off episode credits.
 export const THEMES = [
-  // Must-watch lists (hand-picked titles, see must-watch.js)
+  // Must-watch lists and cult classics (hand-picked, see must-watch.js).
+  // No film is in two of these lists.
   { id: 'greats', group: 'Must-watch lists', emoji: '🎖️', name: 'The all-time greats', blurb: 'On nearly every best-ever list', titles: MW.GREATS },
-  { id: 'cult', group: 'Must-watch lists', emoji: '🕯️', name: 'Cult classics', blurb: 'Midnight movies and beloved oddities', titles: MW.CULT },
-  { id: 'cult-horror', group: 'Must-watch lists', emoji: '🩸', name: 'Cult horror', titles: MW.CULT, only: (x) => x.genreIds.includes(27) },
-  { id: 'cult-scifi', group: 'Must-watch lists', emoji: '🛸', name: 'Cult sci-fi', titles: MW.CULT, only: (x) => x.genreIds.includes(878) },
-  { id: 'cult-comedy', group: 'Must-watch lists', emoji: '🤪', name: 'Cult comedy', titles: MW.CULT, only: (x) => x.genreIds.includes(35) },
-  { id: 'cult-action', group: 'Must-watch lists', emoji: '💥', name: 'Cult action and crime', titles: MW.CULT, only: (x) => x.genreIds.includes(28) || x.genreIds.includes(80) },
-  { id: 'cult-fantasy', group: 'Must-watch lists', emoji: '🐉', name: 'Cult fantasy', titles: MW.CULT, only: (x) => x.genreIds.includes(14) },
-  { id: 'cult-anime', group: 'Must-watch lists', emoji: '🌸', name: 'Cult anime', titles: MW.CULT, only: (x) => x.genreIds.includes(16) && x.originalLanguage === 'ja' },
   { id: 'horror-essentials', group: 'Must-watch lists', emoji: '👻', name: 'Horror essentials', titles: MW.HORROR },
   { id: 'scifi-essentials', group: 'Must-watch lists', emoji: '🪐', name: 'Sci-fi essentials', titles: MW.SCIFI },
+  { id: 'cult-horror', group: 'Cult classics', emoji: '🩸', name: 'Cult horror', blurb: 'Splatter, creatures and midnight scares', titles: MW.CULT_HORROR },
+  { id: 'cult-scifi', group: 'Cult classics', emoji: '🛸', name: 'Cult sci-fi', blurb: 'Strange futures and B-movie gems', titles: MW.CULT_SCIFI },
+  { id: 'cult-comedy', group: 'Cult classics', emoji: '🤪', name: 'Cult comedy', blurb: 'Endlessly quoted', titles: MW.CULT_COMEDY },
+  { id: 'cult-action', group: 'Cult classics', emoji: '💥', name: 'Cult action and crime', blurb: 'Car chases, shootouts and outlaws', titles: MW.CULT_ACTION },
+  { id: 'cult-fantasy', group: 'Cult classics', emoji: '🐉', name: 'Cult fantasy and adventure', blurb: 'The ones that raised a generation', titles: MW.CULT_FANTASY },
+  { id: 'cult-asia', group: 'Cult classics', emoji: '🌸', name: 'Cult anime and Asian cinema', blurb: 'From Akira to Battle Royale', titles: MW.CULT_ASIA },
+  { id: 'midnight', group: 'Cult classics', emoji: '🕯️', name: 'Midnight movies', blurb: "Surreal, shocking, so bad it's good", titles: MW.MIDNIGHT },
 
   // Page to screen
-  { id: 'stephen-king', group: 'Page to screen', emoji: '🎈', name: 'Stephen King adaptations', blurb: 'Every film and series', kind: 'both', complete: true, person: { name: 'Stephen King', role: 'writing' } },
+  { id: 'stephen-king', group: 'Page to screen', emoji: '🎈', name: 'Stephen King adaptations', blurb: 'Films, series and mini-series', kind: 'both', complete: true, person: { name: 'Stephen King', role: 'writing' } },
   { id: 'philip-k-dick', group: 'Page to screen', emoji: '🤖', name: 'Philip K. Dick adaptations', kind: 'both', complete: true, person: { name: 'Philip K. Dick', role: 'writing' } },
   { id: 'agatha-christie', group: 'Page to screen', emoji: '🕵️', name: 'Agatha Christie mysteries', kind: 'both', complete: true, person: { name: 'Agatha Christie', role: 'writing' } },
   { id: 'roald-dahl', group: 'Page to screen', emoji: '🍫', name: 'Roald Dahl adaptations', kind: 'both', complete: true, person: { name: 'Roald Dahl', role: 'writing' } },
@@ -155,14 +158,23 @@ async function inBatches(list, size, fn) {
   return out;
 }
 
+// An adaptation worth listing: a film enough people have rated to be easy to
+// find, or a series built on the author's work (not a single episode they wrote).
+const SOURCE_JOBS = /novel|short story|book|characters|story|author|creator|idea/i;
+function findable(x, kind) {
+  if (isSeen(keyOf(x))) return true;
+  if (kind === 'movie') return x.votes >= 100;
+  return x.votes >= 20 && SOURCE_JOBS.test(x.job || '') && ![10767, 10763, 10764].some((g) => x.genreIds.includes(g));
+}
+
 const built = new Map(); // theme id -> items, this session
 
 // Themes were rebuilt (hand-picked lists, exact keywords, complete authors):
 // forget member lists counted by the old recipes, once per device.
 try {
-  if (localStorage.getItem('themesVersion') !== '2') {
+  if (localStorage.getItem('themesVersion') !== '3') {
     Object.keys(localStorage).filter((k) => k.startsWith('coll:theme:') || k.startsWith('tmdbid:')).forEach((k) => localStorage.removeItem(k));
-    localStorage.setItem('themesVersion', '2');
+    localStorage.setItem('themesVersion', '3');
   }
 } catch {}
 
@@ -177,7 +189,7 @@ export async function themeItems(t) {
     const p = await tmdb.person(id);
     for (const k of kind === 'both' ? ['movie', 'tv'] : [kind]) {
       const all = personList(p, t.person.role, k).all.filter((x) => !x.genreIds.includes(99));
-      items.push(...(t.complete ? all : major(all)));
+      items.push(...(t.complete ? all.filter((x) => findable(x, k)) : major(all)));
     }
     items.sort((a, b) => (a.releaseDate || '').localeCompare(b.releaseDate || ''));
   } else if (t.titles) {
@@ -233,7 +245,7 @@ export function themeView(view, id) {
       <section class="panel">${progressLine(items, what)}
         <div class="row"><button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button></div></section>
       ${items.length ? seenGrid(items) : '<p class="muted">Nothing found for this one.</p>'}
-      <p class="muted small">${t.titles ? 'A hand-picked list, matched on TMDB.' : t.person ? (t.complete ? `Everything credited to ${esc(t.person.name)} on TMDB, films and series.` : `${esc(t.person.name)}'s well-known films on TMDB.`) : 'Picked from TMDB: the best-known titles that match.'} Tap <b>Seen</b> on everything you've watched.</p>`;
+      <p class="muted small">${t.titles ? 'A hand-picked list, matched on TMDB.' : t.person ? (t.complete ? `Films, series and mini-series based on ${esc(t.person.name)}'s work that are well known enough to find. Fan shorts and one-off episode credits are left out.` : `${esc(t.person.name)}'s well-known films on TMDB.`) : 'Picked from TMDB: the best-known titles that match.'} Tap <b>Seen</b> on everything you've watched.</p>`;
     app.querySelector('#trackBtn').onclick = () => {
       if (db.isTracked(cid)) db.untrack(cid); else { db.track({ type: 'theme', ref: t.id, name: t.name }); toast(`Tracking ${t.name}`); }
     };
