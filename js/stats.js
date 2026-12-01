@@ -73,7 +73,7 @@ export function compute(period = 'all', today = new Date()) {
   // Per title totals in the period.
   const titles = new Map(); // key -> { key, kind, snap, minutes, plays, rating, dates: [] }
   const t = (key) => {
-    if (!titles.has(key)) titles.set(key, { key, kind: db.isTv(key) ? 'tv' : 'movie', snap: s.movies[key] || { title: 'Unknown' }, minutes: 0, plays: 0, rating: s.library[key]?.rating || null, dates: [], eps: 0 });
+    if (!titles.has(key)) titles.set(key, { key, kind: db.isTv(key) ? 'tv' : 'movie', snap: s.movies[key] || { title: 'Unknown' }, minutes: 0, plays: 0, rating: db.score(s.library[key]?.rating), dates: [], eps: 0 });
     return titles.get(key);
   };
 
@@ -105,7 +105,7 @@ export function compute(period = 'all', today = new Date()) {
     const x = t(w.movieId);
     x.minutes += minutes; x.plays += plays; x.dates.push(w.date);
     if (tv) x.eps += plays;
-    events.push({ date: w.date, key: w.movieId, kind: tv ? 'tv' : 'movie', minutes, plays, rating: w.rating, w });
+    events.push({ date: w.date, key: w.movieId, kind: tv ? 'tv' : 'movie', minutes, plays, rating: db.score(w.rating), w });
   }
 
   // Undated "seen sometime" only counts toward all-time totals.
@@ -195,8 +195,8 @@ export function compute(period = 'all', today = new Date()) {
     for (const a of (m.cast || []).slice(0, 8)) bump(actors, a.id ?? a.name, { ...base, label: a.name });
   }
 
-  // Ratings.
-  const ratingBuckets = Array.from({ length: 10 }, (_, i) => ({ key: (i + 1) / 2, count: 0, items: [] }));
+  // Ratings, out of 10 in half steps (0.5 to 10).
+  const ratingBuckets = Array.from({ length: 20 }, (_, i) => ({ key: (i + 1) / 2, count: 0, items: [] }));
   const rated = list.filter((x) => x.rating);
   for (const x of rated) { const b = ratingBuckets[Math.round(x.rating * 2) - 1]; if (b) { b.count++; b.items.push(x.key); } }
   const avgRating = rated.length ? sum(rated, (x) => x.rating) / rated.length : null;
@@ -207,7 +207,7 @@ export function compute(period = 'all', today = new Date()) {
     .sort((a, b) => b.views - a.views || (b.rating || 0) - (a.rating || 0))
     .slice(0, 10);
   const mostEpisodes = [...shows].sort((a, b) => b.eps - a.eps || b.minutes - a.minutes).slice(0, 10);
-  const topRated = rated.filter((x) => x.rating >= 4).sort((a, b) => b.rating - a.rating || b.plays - a.plays).slice(0, 12);
+  const topRated = rated.filter((x) => x.rating >= 8).sort((a, b) => b.rating - a.rating || b.plays - a.plays).slice(0, 12);
 
   const st = streaks(events.map((e) => e.date), todayS);
   const datedSorted = [...events].sort((a, b) => a.date.localeCompare(b.date) || (a.w.createdAt || '').localeCompare(b.w.createdAt || ''));

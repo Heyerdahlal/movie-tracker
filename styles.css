@@ -113,6 +113,13 @@ input:focus, textarea:focus, select:focus, button:focus-visible, a:focus-visible
 .star.half::after { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); }
 .stars.interactive .star { cursor: pointer; width: calc(var(--size) + 8px); height: calc(var(--size) + 8px); }
 .stars.interactive .star::before, .stars.interactive .star::after { inset: 4px; }
+/* Ten stars: sized so the row of ten fits a phone screen with room to tap. */
+.stars.ten.lg { --size: clamp(16px, calc((100vw - 150px) / 10), 26px); gap: 0; }
+.stars.ten.lg.interactive .star { width: calc(var(--size) + 8px); }
+/* Compact read-only score for lists and posters: ★ 7.5 */
+.score { display: inline-flex; align-items: center; gap: 3px; font-weight: 700; color: var(--accent); font-size: 0.85rem; white-space: nowrap; vertical-align: middle; }
+.score i { font-style: normal; font-size: 0.8em; }
+.rating-num small { color: var(--muted); font-weight: 400; margin-left: 1px; }
 
 /* ---- Home ---- */
 .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
