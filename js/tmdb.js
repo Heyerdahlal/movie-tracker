@@ -107,7 +107,7 @@ const detailCache = new Map();
 
 // Only the TMDB keywords that badges look at are kept, so the synced log
 // stays small. A snapshot without kw is fetched again in the background.
-const BADGE_KW = /superhero|zombie|time travel|cult film|christmas|based on (novel|book|comic|manga|true story|video game)|heist|vampire|dinosaur|kaiju|giant monster|martial arts|dystopia|serial killer|found footage|slasher|artificial intelligence|robot|samurai|^spy$|musical/;
+const BADGE_KW = /superhero|zombie|time travel|christmas|based on (novel|book|comic|manga|true story|video game)|heist|vampire|dinosaur|kaiju|giant monster|martial arts|dystopia|serial killer|found footage|slasher|artificial intelligence|robot|samurai|^spy$|musical/;
 function badgeKeywords(list) {
   return [...new Set((list || []).map((k) => String(k.name || '').toLowerCase()).filter((n) => BADGE_KW.test(n)))];
 }

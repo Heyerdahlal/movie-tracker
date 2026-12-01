@@ -333,15 +333,20 @@ export function personList(p, role, kind) {
     : role === 'writing' ? crew.filter((c) => c.department === 'Writing')
     : cast.filter((c) => !SELF.test(c.character || '') && !c.genreIds.includes(99) && !(kind === 'tv' && c.genreIds.some((g) => SKIP_TV.includes(g))));
   const seen = new Map();
-  for (const c of arr) if (!seen.has(c.id)) seen.set(c.id, c);
+  for (const c of arr) {
+    const have = seen.get(c.id);
+    if (!have) seen.set(c.id, { ...c });
+    else if (c.job && !have.job.includes(c.job)) have.job = `${have.job}, ${c.job}`; // keep every job, e.g. "Writer, Novel"
+  }
   arr = [...seen.values()];
   const out = arr.filter((c) => c.releaseDate && c.releaseDate <= t).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const upcoming = arr.filter((c) => !c.releaseDate || c.releaseDate > t).sort((a, b) => (a.releaseDate || '9999').localeCompare(b.releaseDate || '9999'));
   return { all: out, upcoming };
 }
 
-// Titles most people would count: enough votes on TMDB, or ones you've seen.
-export const major = (list) => list.filter((c) => c.votes >= 15 || isSeen(keyOf(c)));
+// Titles most people would count, and could actually find to watch: enough
+// votes on TMDB, or ones you've seen. "Show all" on a person page lists the rest.
+export const major = (list) => list.filter((c) => c.votes >= 50 || isSeen(keyOf(c)));
 
 async function membersOf(c, { force = false } = {}) {
   const cached = collCache(c.id);
@@ -470,11 +475,14 @@ let collTab = 'active'; // In progress or Completed, for this visit
 let themeGroup = themes.GROUPS[0];
 
 export function completedCollections() {
-  return db.trackedCollections().filter((c) => { const x = collCache(c.id); return x && x.keys.length && progressOf(x.keys).seen >= x.keys.length; });
+  return liveTracked().filter((c) => { const x = collCache(c.id); return x && x.keys.length && progressOf(x.keys).seen >= x.keys.length; });
 }
 
+// Tracked themes that were retired (like the old all-in-one cult list) are hidden.
+export const liveTracked = () => db.trackedCollections().filter((c) => c.type !== 'theme' || themes.getTheme(c.ref));
+
 export function collectionsBody(view) {
-  const tracked = db.trackedCollections();
+  const tracked = liveTracked();
   const prOf = (c) => { const cache = collCache(c.id); return cache ? progressOf(cache.keys) : null; };
   const isDone = (c) => { const pr = prOf(c); return !!(pr && pr.total && pr.seen >= pr.total); };
   const done = tracked.filter(isDone);
