@@ -551,3 +551,5 @@ section.goals { margin-bottom: 16px; }
 /* ---- Picked for you ---- */
 .pick-why { margin: 4px 0 8px; color: var(--muted); }
 .picks .row-scroll { margin-bottom: 12px; }
+.ep-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.ep-quick .chip { min-height: 32px; padding: 4px 12px; }
