@@ -752,10 +752,19 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
   };
   const exEps = existing ? db.parseRanges(existing.eps) : null;
   const contiguous = exEps && exEps.length && exEps[exEps.length - 1] - exEps[0] + 1 === exEps.length;
+  // Highest episode you can log in a season: the aired episodes, or the season's listed count
+  // before anything has aired. Never below an episode already in the entry being edited.
+  const maxFor = (sn) => {
+    const listed = seasons.find((x) => x.n === sn)?.episodes || 0;
+    const loaded = seasonData[sn]?.episodes?.length || 0;
+    let mx = db.airedCount(m, sn) || listed || loaded || 999;
+    if (existing && Number(existing.season) === sn) mx = Math.max(mx, exEps[exEps.length - 1] || 0);
+    return mx;
+  };
+  // A new entry defaults to the rest of the season (the whole season if you haven't started it).
   let from = existing ? exEps[0] : nextIn(n);
-  let to = existing ? exEps[exEps.length - 1] : from;
+  let to = existing ? exEps[exEps.length - 1] : maxFor(n);
   let rating = existing ? existing.rating : null;
-  const maxFor = (sn) => seasons.find((x) => x.n === sn)?.episodes || 9999;
   modal.innerHTML = `
     <form method="dialog" class="log-form">
       <header><h2>${existing ? 'Edit diary entry' : 'Log episodes'}</h2><p class="muted">${esc(m.title)}</p></header>
@@ -763,6 +772,11 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
         <label>Season <select name="season">${seasons.map((x) => `<option value="${x.n}" ${x.n === n ? 'selected' : ''}>${x.n === 0 ? 'Specials' : `Season ${x.n}`}</option>`).join('')}</select></label>
         <label>From episode <input type="number" name="from" min="1" max="${maxFor(n)}" value="${from}" inputmode="numeric" required></label>
         <label>To episode <input type="number" name="to" min="1" max="${maxFor(n)}" value="${to}" inputmode="numeric" required></label>
+      </div>
+      <div class="ep-quick" role="group" aria-label="Quick pick">
+        <button type="button" class="chip" data-pick="season"></button>
+        <button type="button" class="chip" data-pick="rest" hidden></button>
+        <button type="button" class="chip" data-pick="one"></button>
       </div>
       ${existing && !contiguous ? `<p class="muted small">This entry holds ${esc(epLabel(existing.season, existing.eps))} (${esc(existing.eps)}). Saving keeps that list unless you change the numbers.</p>` : ''}
       <p class="muted small" id="epSummary"></p>
@@ -781,23 +795,65 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
   const form = modal.querySelector('form');
   const fromIn = form.elements.from, toIn = form.elements.to;
   const summary = modal.querySelector('#epSummary');
+  const quick = modal.querySelector('.ep-quick');
+  const seasonName = (sn) => (sn === 0 ? 'Specials' : `Season ${sn}`);
   const paintSummary = () => {
+    const mx = maxFor(n);
+    const known = mx < 999;
     const a = Number(fromIn.value), b = Number(toIn.value);
-    if (!a || !b) { summary.textContent = ''; return; }
-    const count = Math.abs(b - a) + 1;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    // Quick picks
+    const nx = nextIn(n);
+    const qs = quick.querySelector('[data-pick="season"]'), qr = quick.querySelector('[data-pick="rest"]'), q1 = quick.querySelector('[data-pick="one"]');
+    qs.textContent = known ? `Whole season (${mx})` : 'Whole season';
+    qs.hidden = !known;
+    qs.classList.toggle('sel', known && lo === 1 && hi === mx);
+    qr.hidden = !known || existing || nx <= 1 || nx >= mx;
+    qr.textContent = `Rest: ${nx}–${mx}`;
+    qr.classList.toggle('sel', lo === nx && hi === mx && nx > 1);
+    q1.textContent = 'One episode';
+    q1.classList.toggle('sel', !!a && a === b);
+    if (!a || !b) { summary.textContent = known ? `${seasonName(n)} has ${plural(mx, 'episode')}.` : ''; return; }
+    const count = hi - lo + 1;
     const names = seasonData[n]?.episodes;
-    const nameA = names?.find((x) => x.n === Math.min(a, b))?.name;
-    summary.textContent = `${plural(count, 'episode')}${count > 1 ? `, about ${fmtRuntime(count * db.runtimeFor(m, n)) || '?'}` : nameA ? ` · ${nameA}` : ''}`;
+    const nameA = names?.find((x) => x.n === lo)?.name;
+    const what = count === 1 ? `Episode ${lo}${nameA ? ` · ${nameA}` : ''}` : `Episodes ${lo}–${hi} (${plural(count, 'episode')}), about ${fmtRuntime(count * db.runtimeFor(m, n)) || '?'}`;
+    summary.textContent = what;
+  };
+  // Keep the boxes within the season: a number above the last episode snaps down to it.
+  const clamp = (input) => {
+    if (input.value === '') return;
+    const mx = maxFor(n);
+    const v = Math.round(Number(input.value));
+    if (!(v >= 1)) input.value = 1;
+    else if (v > mx) input.value = mx;
+  };
+  const setRange = (a, b) => { fromIn.value = a; toIn.value = b; paintSummary(); };
+  quick.onclick = (ev) => {
+    const b = ev.target.closest('[data-pick]');
+    if (!b) return;
+    const mx = maxFor(n), nx = nextIn(n);
+    if (b.dataset.pick === 'season') setRange(1, mx);
+    else if (b.dataset.pick === 'rest') setRange(nx, mx);
+    else { const a = Number(fromIn.value) || nx; setRange(a, a); }
   };
   paintSummary();
-  fromIn.oninput = () => { if (Number(toIn.value) < Number(fromIn.value)) toIn.value = fromIn.value; paintSummary(); };
-  toIn.oninput = paintSummary;
+  fromIn.oninput = () => { clamp(fromIn); if (Number(toIn.value) < Number(fromIn.value)) toIn.value = fromIn.value; paintSummary(); };
+  toIn.oninput = () => { clamp(toIn); paintSummary(); };
   form.elements.season.onchange = () => {
     n = Number(form.elements.season.value);
     fromIn.max = toIn.max = maxFor(n);
-    fromIn.value = toIn.value = nextIn(n);
+    fromIn.value = nextIn(n);
+    toIn.value = maxFor(n);
     paintSummary();
+    loadNames(n);
   };
+  // Episode names arrive a moment later; refresh the summary when they do.
+  const loadNames = (sn) => {
+    if (seasonData[sn]) return;
+    tmdb.season(key, sn).then((sd) => { seasonData[sn] = sd; if (modal.open && n === sn) paintSummary(); }).catch(() => {});
+  };
+  loadNames(n);
   const undatedBox = form.elements.undated;
   if (undatedBox) undatedBox.onchange = () => {
     const off = undatedBox.checked;
@@ -824,6 +880,7 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
     const a = Math.min(Number(fromIn.value), Number(toIn.value));
     const b = Math.max(Number(fromIn.value), Number(toIn.value));
     if (!a || !b) return;
+    if (b > maxFor(n)) { toast(`${seasonName(n)} only has ${plural(maxFor(n), 'episode')}.`); return; }
     let nums = Array.from({ length: b - a + 1 }, (_, i) => a + i);
     if (existing && !contiguous && a === exEps[0] && b === exEps[exEps.length - 1] && n === Number(existing.season)) nums = exEps;
     if (!db.getShow(key) && m.fetchedAt) db.saveShow(m);
