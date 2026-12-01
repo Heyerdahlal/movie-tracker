@@ -10,7 +10,7 @@ import * as alerts from './alerts.js';
 import * as themes from './themes.js';
 import * as badges from './badges.js';
 import * as people from './people.js';
-import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow } from './ui.js';
+import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow } from './ui.js';
 
 
 // ---- Router ----------------------------------------------------------------
@@ -141,7 +141,7 @@ function home(view) {
           const m = s.movies[w.movieId] || { title: 'Unknown' };
           const tv = db.isTv(w.movieId);
           return `<a class="mini" href="${linkFor(w.movieId)}">${poster(m.posterPath, m.title)}
-            <span class="mini-meta">${tv ? `<span>${epLabel(w.season, w.eps)}</span>` : w.rating ? stars(w.rating, { size: 'sm' }) : '<span class="muted">No rating</span>'}<span class="muted">${fmtDate(w.date)}</span></span></a>`;
+            <span class="mini-meta">${tv ? `<span>${epLabel(w.season, w.eps)}</span>` : w.rating ? stars(db.score(w.rating), { size: 'sm' }) : '<span class="muted">No rating</span>'}<span class="muted">${fmtDate(w.date)}</span></span></a>`;
         }).join('')}</div>
       </section>` : ''}
       ${soon.length ? `<section>
@@ -376,8 +376,8 @@ function movie(view, id) {
     box.innerHTML = `
       <div class="rating-row">
         <span class="label">${watched ? 'Your rating' : 'Rate it'}</span>
-        ${stars(e.rating, { interactive: true, size: 'lg' })}
-        <span class="rating-num">${e.rating ? e.rating.toFixed(1) : ''}</span>
+        ${stars(db.score(e.rating), { interactive: true, size: 'lg' })}
+        <span class="rating-num">${e.rating ? `${fmtScore(db.score(e.rating))}<small>/10</small>` : ''}</span>
       </div>
       <div class="actions">
         <button type="button" class="btn primary" id="logBtn">${ws.length || e.seen ? 'Log a rewatch' : 'Log a watch'}</button>
@@ -388,10 +388,10 @@ function movie(view, id) {
       <p class="muted small">${ws.length ? 'Dated watches go in your diary.' : e.seen ? "Counted as seen, no date. Log a watch to add it to your diary." : '“Seen it” counts the movie without a date. “Log a watch” adds a dated entry to your diary.'}</p>`;
     const keep = () => { if (m && m.fetchedAt) db.saveMovie(m); }; // store details with the library entry
     lists.bindListChips(box, String(id), keep);
-    bindStars(box, () => db.getEntry(id)?.rating ?? null, (r) => {
+    bindStars(box, () => db.score(db.getEntry(id)?.rating), (r) => {
       keep();
       if (!db.isWatched(id) && r) { db.setSeen(id, true); toast(`Rated and counted as seen · ${plural(db.counts().moviesSeen, 'movie')}`); }
-      db.setRating(id, r);
+      db.setRating(id, db.toStored(r));
     });
     box.querySelector('#logBtn').onclick = () => openLog(m);
     box.querySelector('#seenBtn').onclick = () => {
@@ -412,7 +412,7 @@ function movie(view, id) {
     hist.innerHTML = ws.length ? `<h2>Your diary</h2><ul class="watch-list">${ws.map((w, i) => `
       <li><button type="button" class="watch-row" data-watch="${w.id}">
         <span class="date">${fmtDate(w.date)}</span>
-        ${w.rating ? stars(w.rating, { size: 'sm' }) : ''}
+        ${w.rating ? stars(db.score(w.rating), { size: 'sm' }) : ''}
         ${i < ws.length - 1 || e.seen ? '<span class="tag">Rewatch</span>' : ''}
         ${ctx.summary(w) ? `<span class="ctx-line">${esc(ctx.summary(w))}</span>` : ''}
         ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
@@ -440,7 +440,7 @@ function movie(view, id) {
 function openLog(m, existing = null) {
   const id = String(m.id);
   const priorWatched = db.isWatched(id) && !existing;
-  let rating = existing ? existing.rating : (db.getEntry(id)?.rating ?? null);
+  let rating = db.score(existing ? existing.rating : db.getEntry(id)?.rating); // out of 10 while editing
   modal.innerHTML = `
     <form method="dialog" class="log-form">
       <header><h2>${existing ? 'Edit diary entry' : priorWatched ? 'Log a rewatch' : 'Log a watch'}</h2>
@@ -470,7 +470,7 @@ function openLog(m, existing = null) {
   const justSeen = modal.querySelector('#justSeen');
   if (justSeen) justSeen.onclick = () => {
     db.setSeen(id, true);
-    if (rating) db.setRating(id, rating);
+    if (rating) db.setRating(id, db.toStored(rating));
     modal.close();
     toast(`Counted as seen · ${plural(db.counts().moviesSeen, 'movie')}`);
   };
@@ -487,11 +487,11 @@ function openLog(m, existing = null) {
     const date = fd.get('date');
     if (!date) return;
     if (existing) {
-      db.updateWatch(existing.id, { date, rating, note: fd.get('note'), ...ctx.read(form) });
+      db.updateWatch(existing.id, { date, rating: db.toStored(rating), note: fd.get('note'), ...ctx.read(form) });
       toast('Diary entry updated');
     } else {
       if (m.fetchedAt) db.saveMovie(m);
-      db.addWatch({ movieId: id, date, rating, note: fd.get('note'), ...ctx.read(form) });
+      db.addWatch({ movieId: id, date, rating: db.toStored(rating), note: fd.get('note'), ...ctx.read(form) });
       const c = db.counts();
       toast(priorWatched ? `Rewatch logged · ${plural(c.thisYear, 'film')} in ${c.year}` : `Logged · ${plural(c.moviesSeen, 'movie')} seen`);
     }
@@ -560,8 +560,8 @@ function show(view, id, params) {
     box.innerHTML = `
       <div class="rating-row">
         <span class="label">${p.started ? 'Your rating' : 'Rate it'}</span>
-        ${stars(e.rating, { interactive: true, size: 'lg' })}
-        <span class="rating-num">${e.rating ? e.rating.toFixed(1) : ''}</span>
+        ${stars(db.score(e.rating), { interactive: true, size: 'lg' })}
+        <span class="rating-num">${e.rating ? `${fmtScore(db.score(e.rating))}<small>/10</small>` : ''}</span>
       </div>
       <div class="progress">
         <div class="progress-top"><b>${p.started ? `${p.done.toLocaleString()} of ${plural(p.total, 'episode')}` : 'Not started'}</b><span class="muted">${p.started ? `${pct}%` : p.total ? plural(p.total, 'episode') + ' aired' : ''}</span></div>
@@ -579,7 +579,7 @@ function show(view, id, params) {
       ${lists.listChips(key)}
       <p class="muted small">${p.next && !dropped ? `“Watched” puts the next episode in your diary for today. ` : ''}“Seen it all” counts every aired episode without a date.${p.started && !p.finished && !dropped ? ' “Stop watching” drops the show: it leaves Continue watching and alerts, and your episodes still count.' : ''}</p>`;
     lists.bindListChips(box, key, keep);
-    bindStars(box, () => db.getEntry(key)?.rating ?? null, (r) => { keep(); db.setRating(key, r); });
+    bindStars(box, () => db.score(db.getEntry(key)?.rating), (r) => { keep(); db.setRating(key, db.toStored(r)); });
     const ab = app.querySelector('#alertBox');
     const al = alerts.alerts().find((x) => x.key === key);
     if (ab) ab.innerHTML = al ? `<div class="banner new-banner">✨ ${al.newSeason ? `Season ${al.next.season} is out` : plural(al.count, 'new episode')} since you last watched.</div>` : '';
@@ -715,7 +715,7 @@ function show(view, id, params) {
       <li><button type="button" class="watch-row" data-watch="${w.id}">
         <span class="date">${fmtDate(w.date)}</span>
         <span>${epLabel(w.season, w.eps)}</span>
-        ${w.rating ? stars(w.rating, { size: 'sm' }) : ''}
+        ${w.rating ? stars(db.score(w.rating), { size: 'sm' }) : ''}
         ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
       </button></li>`).join('')}</ul>${ws.length > 50 ? `<p class="muted small">Showing the latest 50. The rest are in your <a href="#/diary">diary</a>.</p>` : ''}` : '';
     hist.querySelectorAll('[data-watch]').forEach((b) => (b.onclick = () => openEpisodeLog(m, { seasonData, existing: db.getState().watches.find((w) => w.id === b.dataset.watch) })));
@@ -766,7 +766,7 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
   const contiguous = exEps && exEps.length && exEps[exEps.length - 1] - exEps[0] + 1 === exEps.length;
   let from = existing ? exEps[0] : nextIn(n);
   let to = existing ? exEps[exEps.length - 1] : from;
-  let rating = existing ? existing.rating : null;
+  let rating = existing ? db.score(existing.rating) : null; // out of 10 while editing
   const maxFor = (sn) => seasons.find((x) => x.n === sn)?.episodes || 9999;
   modal.innerHTML = `
     <form method="dialog" class="log-form">
@@ -847,10 +847,10 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
       const date = form.elements.date.value;
       if (!date) return;
       if (existing) {
-        db.updateWatch(existing.id, { date, rating, note: form.elements.note.value, season: n, eps: db.toRanges(nums), ...ctx.read(form) });
+        db.updateWatch(existing.id, { date, rating: db.toStored(rating), note: form.elements.note.value, season: n, eps: db.toRanges(nums), ...ctx.read(form) });
         toast('Diary entry updated');
       } else {
-        const w = db.addEpisodeWatch({ showId: key, season: n, episodes: nums, date, rating, note: form.elements.note.value, ...ctx.read(form) });
+        const w = db.addEpisodeWatch({ showId: key, season: n, episodes: nums, date, rating: db.toStored(rating), note: form.elements.note.value, ...ctx.read(form) });
         toast(`${epLabel(n, w.eps)} logged · ${plural(db.counts().episodesSeen, 'episode')} seen`, () => db.deleteWatch(w.id));
       }
     }
@@ -901,7 +901,7 @@ function diary(view, _, params) {
             <span class="day">${parseDate(w.date).getDate()}</span>
             ${poster(m.posterPath, m.title, 'w92', 'poster tiny')}
             <span class="diary-text"><b>${esc(m.title)}</b> <span class="muted">${tv ? esc(epLabel(w.season, w.eps)) : esc(m.year)}</span>
-              <span class="diary-meta">${tv ? '<span class="tag tv">TV</span>' : ''}${w.rating ? stars(w.rating, { size: 'sm' }) : ''}${rewatch.has(w.id) ? '<span class="tag">Rewatch</span>' : ''}</span>
+              <span class="diary-meta">${tv ? '<span class="tag tv">TV</span>' : ''}${w.rating ? stars(db.score(w.rating), { size: 'sm' }) : ''}${rewatch.has(w.id) ? '<span class="tag">Rewatch</span>' : ''}</span>
               ${ctx.summary(w) ? `<span class="ctx-line">${esc(ctx.summary(w))}</span>` : ''}
               ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
             </span>
@@ -940,8 +940,8 @@ function posterGrid(ids, { showRating = false, progress = false, providers = nul
     const tv = db.isTv(id);
     const p = tv && progress ? db.showProgress(id) : null;
     return `<li><a href="${linkFor(id)}" title="${esc(m.title)} ${esc(m.year)}">${poster(m.posterPath, m.title)}
-      ${p ? `<span class="bar" aria-label="${p.done} of ${p.total} episodes"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 0}%"></i></span><span class="grid-meta small muted">${p.finished ? '✓ ' : ''}${p.done}/${p.total}${e.rating ? ' · ' + stars(e.rating, { size: 'sm' }) : ''}</span>` : ''}
-      ${!p && showRating ? `<span class="grid-meta">${e.rating ? stars(e.rating, { size: 'sm' }) : ''}</span>` : ''}
+      ${p ? `<span class="bar" aria-label="${p.done} of ${p.total} episodes"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 0}%"></i></span><span class="grid-meta small muted">${p.finished ? '✓ ' : ''}${p.done}/${p.total}${e.rating ? ' · ' + stars(db.score(e.rating), { size: 'sm' }) : ''}</span>` : ''}
+      ${!p && showRating ? `<span class="grid-meta">${e.rating ? stars(db.score(e.rating), { size: 'sm' }) : ''}</span>` : ''}
       ${!p && tv && !showRating ? '<span class="grid-meta"><span class="tag tv">TV</span></span>' : ''}
       ${providers ? browseUi.providerLogos(providers.get(id)) : ''}</a></li>`;
   }).join('')}</ul>`;
@@ -1092,7 +1092,7 @@ function rankBars(rows, { label, value, detail, link } = {}) {
     </li>`).join('')}</ol>`;
 }
 
-const titleDetail = (r) => `${plural(r.titles, 'title')} · ${hoursText(r.minutes)}${r.avg ? ` · avg ${r.avg.toFixed(1)}★` : ''}`;
+const titleDetail = (r) => `${plural(r.titles, 'title')} · ${hoursText(r.minutes)}${r.avg ? ` · avg ${r.avg.toFixed(1)}/10` : ''}`;
 
 function posterRow(list, meta) {
   const s = db.getState();
@@ -1162,7 +1162,7 @@ function statsView(view, _, params) {
           <div class="tile"><b>${t.shows.toLocaleString()}</b><span>shows${t.showsFinished != null ? ` · ${t.showsFinished} finished` : ''}</span></div>
           <div class="tile"><b>${t.activeDays.toLocaleString()}</b><span>days with a watch</span></div>
           <div class="tile"><b>${t.rewatches.toLocaleString()}</b><span>rewatches</span></div>
-          <div class="tile"><b>${t.avgRating ? t.avgRating.toFixed(2) : '–'}</b><span>average rating</span></div>
+          <div class="tile"><b>${t.avgRating ? t.avgRating.toFixed(1) : '–'}</b><span>average rating, out of 10</span></div>
         </div>
         <div class="split" aria-label="Movies ${split}%, shows ${100 - split}% of time">
           <div class="split-bar">${t.movieMinutes ? `<i class="seg movie" style="flex:${t.movieMinutes}"></i>` : ''}${t.tvMinutes ? `<i class="seg tv" style="flex:${t.tvMinutes}"></i>` : ''}</div>
@@ -1200,8 +1200,8 @@ function statsView(view, _, params) {
         <section class="panel"><h2>Genres</h2>${rankBars(r.genres, { label: (x) => x.key, value: (x) => x.titles, detail: titleDetail })}</section>
         <section class="panel"><h2>Languages</h2>${rankBars(r.languages, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
         <section class="panel"><h2>Decades</h2>${rankBars(r.decades, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
-        <section class="panel"><h2>Ratings <span class="count">${t.rated ? `${plural(t.rated, 'rated', 'rated')} · avg ${t.avgRating.toFixed(2)}` : ''}</span></h2>
-          ${t.rated ? miniColumns(r.ratingBuckets, { label: (x) => (x.key % 1 ? '½' : String(x.key)), value: (x) => x.count, tip: (x) => `${x.key} stars: ${plural(x.count, 'title')}` }) + '<p class="muted small center">½ to 5 stars</p>' : '<p class="muted small">Rate a few titles to see your spread.</p>'}</section>
+        <section class="panel"><h2>Ratings <span class="count">${t.rated ? `${plural(t.rated, 'rated', 'rated')} · avg ${t.avgRating.toFixed(1)}/10` : ''}</span></h2>
+          ${t.rated ? miniColumns(r.ratingBuckets, { label: (x) => (x.key % 1 ? '' : String(x.key)), value: (x) => x.count, tip: (x) => `${fmtScore(x.key)}/10: ${plural(x.count, 'title')}` }) + '<p class="muted small center">0.5 to 10</p>' : '<p class="muted small">Rate a few titles to see your spread.</p>'}</section>
         <section class="panel"><h2>Directors</h2>${rankBars(r.directors, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail, link: personLink })}</section>
         <section class="panel"><h2>Actors</h2>${rankBars(r.actors, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail, link: personLink })}</section>
       </div>
@@ -1329,7 +1329,7 @@ function review(view, year, params) {
       ${r.context.services[0] ? card(esc(r.context.services[0].label), `was where you watched the most, ${plural(r.context.services[0].entries, 'time')}`) : ''}
       ${(() => { const g = stats.goalProgress(year); return g ? `<section class="rv-card wide"><span>Your ${year} goals</span>${goalRows(g, { compact: true })}</section>` : ''; })()}
       ${t.rewatches ? card(String(t.rewatches), `${t.rewatches === 1 ? 'rewatch' : 'rewatches'}. Old favourites still hit.`) : ''}
-      ${t.avgRating ? card(`${t.avgRating.toFixed(1)}★`, `average rating over ${plural(t.rated, 'title')}`) : ''}
+      ${t.avgRating ? card(`${t.avgRating.toFixed(1)}/10`, `average rating over ${plural(t.rated, 'title')}`) : ''}
       ${r.topRated.length ? `<section class="rv-card wide"><span>Your highest rated</span>${posterRow(r.topRated, (x) => stars(x.rating, { size: 'sm' }))}</section>` : ''}
       ${r.directors[0] && r.directors[0].titles > 1 ? card(esc(r.directors[0].label), `was your most watched director, ${plural(r.directors[0].titles, 'film')}`) : ''}
       ${r.actors[0] && r.actors[0].titles > 1 ? card(esc(r.actors[0].label), `showed up in ${plural(r.actors[0].titles, 'title')} you watched`) : ''}

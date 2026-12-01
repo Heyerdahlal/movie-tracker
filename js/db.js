@@ -12,7 +12,9 @@
 //   library:  { [tmdbId]: { seen, rating, watchlist, watchlistAddedAt,
 //               seenMarkedAt, updatedAt } }
 //             seen = "I've seen this at some point" with no date.
-//             rating = your current rating for the movie (0.5 to 5, or null).
+//             rating = your current rating, stored on the original five-star scale
+//             in quarter steps (0.25 to 5, or null). The app shows it out of 10
+//             (score = rating x 2), so old data and old devices never need converting.
 //   watches:  [ { id, movieId, date, rating, note, createdAt, source } ]
 //             Dated viewings. These are the diary. A movie can have many
 //             (rewatches). source is "app" now, "letterboxd"/"imdb" for
@@ -206,6 +208,11 @@ export function setSeen(movieId, seen) {
   touch(e);
   save();
 }
+
+// Ratings are shown out of 10 (0.5 to 10) but stored as half that, so ratings
+// logged on the old five-star scale read correctly with no conversion step.
+export const score = (stored) => (stored ? Math.round(stored * 4) / 2 : null);
+export const toStored = (s) => (s ? s / 2 : null);
 
 export function setRating(movieId, rating) {
   const e = entry(movieId);

@@ -92,7 +92,7 @@ function facts() {
     fresh: movieWatches.filter((w) => { const r = s.movies[w.movieId]?.releaseDate; return r && w.date && daysBetween(r, w.date) >= -1 && daysBetween(r, w.date) <= 45; }).length,
     auteurs: [...byDirector.values()].filter((n) => n >= 5).length,
     langs: langs.size, countries: countries.size, decades: decades.size,
-    rated: rated.length, fiveStar: rated.filter((e) => e.rating >= 5).length,
+    rated: rated.length, fiveStar: rated.filter((e) => db.score(e.rating) >= 10).length,
     missingKw: movies.filter((m) => m.kw === undefined).length,
     completed: completedCollections().length,
     withCreator: (re) => movies.filter((m) => (m.writers || []).some((p) => re.test(p.name))).length,
@@ -116,7 +116,7 @@ export const BADGES = [
   { id: 'started', group: 'Milestones', emoji: '🍿', name: 'Pilot Season', what: 'shows started', tiers: [10, 50, 100, 200, 350, 500], value: (f) => f.shows.length },
   { id: 'diary', group: 'Milestones', emoji: '📔', name: 'Dear Diary', what: 'diary entries', tiers: [25, 100, 365, 1000, 2500, 5000], value: (f) => f.c.diaryEntries },
   { id: 'rated', group: 'Milestones', emoji: '⭐', name: 'Critic', what: 'titles rated', tiers: [25, 100, 300, 750, 1500, 3000], value: (f) => f.rated },
-  { id: 'five-star', group: 'Milestones', emoji: '🌟', name: 'Hall of Fame', what: 'five star ratings', tiers: [5, 15, 40, 100, 200, 350], value: (f) => f.fiveStar },
+  { id: 'five-star', group: 'Milestones', emoji: '🌟', name: 'Hall of Fame', what: 'perfect 10 ratings', tiers: [5, 15, 40, 100, 200, 350], value: (f) => f.fiveStar },
 
   // Genres
   { id: 'superhero', group: 'Genres', emoji: '🦸', name: 'Superhero', what: 'superhero movies', tiers: [10, 25, 50, 100, 150, 200], kw: true, value: (f) => f.keyword(/superhero/) },

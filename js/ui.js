@@ -38,18 +38,26 @@ export function poster(path, title, size = 'w185', cls = 'poster') {
     : `<div class="${cls} poster-blank" aria-label="${esc(title)}"><span>${esc(title)}</span></div>`;
 }
 
+// Ratings are shown out of 10 with half steps (0.5 to 10). They are stored on
+// the old five-star scale (see db.score), so pass db.score(rating) in here.
+export const fmtScore = (v) => (v == null ? '' : Number.isInteger(v) ? String(v) : v.toFixed(1));
+
 export function stars(value, { interactive = false, size = '' } = {}) {
-  let out = `<span class="stars ${size} ${interactive ? 'interactive' : ''}" ${interactive ? 'role="group" aria-label="Rating"' : `aria-label="${value ? value + ' out of 5' : 'Not rated'}"`}>`;
-  for (let i = 1; i <= 5; i++) {
+  // Small read-only ratings (diary rows, poster grids) are a compact "★ 7.5".
+  if (!interactive && size === 'sm') {
+    return value ? `<span class="score sm" aria-label="${fmtScore(value)} out of 10"><i aria-hidden="true">★</i>${fmtScore(value)}</span>` : '';
+  }
+  let out = `<span class="stars ten ${size} ${interactive ? 'interactive' : ''}" ${interactive ? 'role="group" aria-label="Rating out of 10"' : `aria-label="${value ? fmtScore(value) + ' out of 10' : 'Not rated'}"`}>`;
+  for (let i = 1; i <= 10; i++) {
     const cls = value >= i ? 'full' : value >= i - 0.5 ? 'half' : '';
     out += interactive
-      ? `<button type="button" class="star ${cls}" data-star="${i}" aria-label="${i} star${i > 1 ? 's' : ''}"></button>`
+      ? `<button type="button" class="star ${cls}" data-star="${i}" aria-label="${i} out of 10"></button>`
       : `<span class="star ${cls}"></span>`;
   }
   return out + '</span>';
 }
 
-// Tap a star for whole stars, tap the same star again for a half, a third time to clear.
+// Tap a star for a whole number, tap the same star again for the half below it, a third time to clear.
 export function nextRating(current, i) {
   if (current === i) return i - 0.5;
   if (current === i - 0.5) return null;
