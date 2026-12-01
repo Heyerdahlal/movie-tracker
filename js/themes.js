@@ -10,6 +10,7 @@ import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as MW from './must-watch.js';
 import { app, esc, toast, errorText } from './ui.js';
+import { matchStudios } from './studios.js';
 import { seenGrid, bindGrid, paintGrid, progressLine, personList, major, setCollCache, isSeen } from './browse.js';
 
 // kind: 'movie' (default), 'tv', or 'both' (person themes only).
@@ -244,6 +245,7 @@ export function themeView(view, id) {
     app.innerHTML = `${head}
       <section class="panel">${progressLine(items, what)}
         <div class="row"><button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button></div></section>
+      ${studioLink(t)}
       ${items.length ? seenGrid(items) : '<p class="muted">Nothing found for this one.</p>'}
       <p class="muted small">${t.titles ? 'A hand-picked list, matched on TMDB.' : t.person ? (t.complete ? `Films, series and mini-series based on ${esc(t.person.name)}'s work that are well known enough to find. Fan shorts and one-off episode credits are left out.` : `${esc(t.person.name)}'s well-known films on TMDB.`) : 'Picked from TMDB: the best-known titles that match.'} Tap <b>Seen</b> on everything you've watched.</p>`;
     app.querySelector('#trackBtn').onclick = () => {
@@ -267,6 +269,12 @@ export function themeView(view, id) {
     setCollCache(cid, { keys: x.map(keyOf), posterPath: x.find((i) => i.posterPath)?.posterPath || null, name: t.name });
     render();
   }).catch((e) => { if (!view.dead) { err = e; render(); } });
+}
+
+// A studio theme shows its best-known titles; the Studios page has all of them.
+function studioLink(t) {
+  const s = t.q?.company && matchStudios(t.q.company)[0];
+  return s ? `<p class="small"><a href="#/browse?${new URLSearchParams({ k: 'movie', l: 'studio', v: s.id })}">See every ${esc(s.name)} film, not just the best known →</a></p>` : '';
 }
 
 // A small card for the suggestions on the Collections tab.

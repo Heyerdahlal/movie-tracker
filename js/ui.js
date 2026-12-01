@@ -82,6 +82,7 @@ export function keyMissingBanner() {
 export function errorText(e) {
   if (e.message === 'NO_KEY') return keyMissingBanner();
   if (e.message === 'BAD_KEY') return `<div class="banner">TMDB didn't accept your key. Check it in <a href="#/settings">Settings</a>.</div>`;
+  if (/^Couldn't find/.test(e.message)) return `<div class="banner">${esc(e.message)}. It may have a different name there.</div>`;
   return `<div class="banner">Couldn't reach TMDB. Are you offline? Your own log still works.</div>`;
 }
 

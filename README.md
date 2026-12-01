@@ -43,6 +43,12 @@ year in review (`#/review/2026`). Undated "seen" items count in all time only.
   and shows of all time, by year, decade, genre, language, top rated, anime and
   K-dramas, and franchises. Every poster has a **Seen** button, and "Hide what
   I've seen" leaves only what's left.
+- **Studios** (Catch up → Studios, `js/studios.js`): everything from Disney,
+  Pixar, Ghibli, DreamWorks, anime studios, Hollywood studios, A24 and more, or
+  any studio found by name. Shows also have channels and streamers (HBO,
+  Netflix, tvN, JTBC…). Lists come live from TMDB, so they stay complete.
+  Rules: films need 40+ minutes and 25+ votes, shows 10+ votes. Typing a
+  studio name in Search offers its whole list.
 - **People**: tap a director, creator or cast name for their films with
   "You've seen 7 of 23". Minor credits, talk shows and appearances as
   themselves are left out (a button shows everything).
