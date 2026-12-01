@@ -42,6 +42,12 @@
 //   watches[].where    "cinema" | "home" | "friends" | "travel" | "other"
 //   watches[].service  what it was watched on, e.g. "Netflix" or "Blu-ray"
 //   watches[].with     names of the people it was watched with
+//   library[key].dropped   when you stopped watching a show (ISO time) or
+//                      null. A dropped show leaves Continue watching, alerts
+//                      and Coming up; its episodes still count everywhere.
+//                      droppedAt is when that last changed, so it merges on
+//                      its own (ticking an episode on the phone doesn't undo
+//                      dropping it on the computer).
 //   library[key].alertOff  "S4E2": the latest aired episode when a new
 //                      episode alert was dismissed, so it stays hidden until
 //                      something newer airs.
@@ -421,6 +427,7 @@ export function markAllAired(id) {
     e.eps[String(s.n)] = { r: toRanges([...have]), at: now };
   }
   e.watchlist = false;
+  if (e.dropped) { e.dropped = null; e.droppedAt = now; }
   touch(e);
   save();
   return added;
@@ -507,12 +514,13 @@ export function counts(today = new Date()) {
   const movieMinutes = minutes;
   const tvMin = tvMinutes();
   const rated = Object.entries(state.library).filter(([, e]) => e.rating);
-  let episodesSeen = 0, showsStarted = 0, showsFinished = 0;
+  let episodesSeen = 0, showsStarted = 0, showsFinished = 0, showsDropped = 0;
   for (const key of showIds()) {
     const p = showProgress(key);
     episodesSeen += p.episodesSeen;
     if (p.started) showsStarted++;
     if (p.finished) showsFinished++;
+    else if (p.started && isDropped(key)) showsDropped++;
   }
   return {
     moviesSeen: watched.size,
@@ -522,6 +530,7 @@ export function counts(today = new Date()) {
     episodesSeen,
     showsStarted,
     showsFinished,
+    showsDropped,
     hours: Math.round((movieMinutes + tvMin) / 60),
     movieHours: Math.round(movieMinutes / 60),
     tvHours: Math.round(tvMin / 60),
@@ -531,6 +540,21 @@ export function counts(today = new Date()) {
   };
 }
 
+
+// ---- Dropped shows ----------------------------------------------------------
+
+export const isDropped = (key) => !!state.library[String(key)]?.dropped;
+
+// Stop watching a show (or pick it back up). Seen episodes stay as they are.
+export function setDropped(key, on) {
+  const e = entry(showKey(key));
+  const now = new Date().toISOString();
+  e.dropped = on ? now : null;
+  e.droppedAt = now;
+  if (on) e.watchlist = false;
+  touch(e);
+  save();
+}
 
 // ---- Alerts ---------------------------------------------------------------
 
@@ -673,7 +697,10 @@ function mergeEntry(x, y) {
     const p = x.eps?.[n], q = y.eps?.[n];
     eps[n] = !q ? p : !p ? q : (p.at || '') >= (q.at || '') ? p : q;
   }
-  return { ...win, kind: 'tv', eps };
+  const out = { ...win, kind: 'tv', eps };
+  const d = (x.droppedAt || '') >= (y.droppedAt || '') ? x : y;
+  if (d.droppedAt) { out.dropped = d.dropped || null; out.droppedAt = d.droppedAt; }
+  return out;
 }
 
 function newestById(x = {}, y = {}) {

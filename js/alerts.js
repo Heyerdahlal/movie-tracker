@@ -1,5 +1,6 @@
 // New season and new episode alerts, for every show you have logged or
-// marked as seen, whether or not it is on your watchlist.
+// marked as seen, whether or not it is on your watchlist, except ones you've
+// dropped.
 //
 // Once a day (per device) the app quietly asks TMDB for the latest about each
 // of your shows. A show gets flagged when episodes have aired since you last
@@ -39,9 +40,11 @@ function lastLogged(key) {
 const after = (a, b) => a.season > b.season || (a.season === b.season && a.episode > b.episode);
 
 // One alert per show with something new. Newest airing first.
+// Shows you've dropped stay quiet.
 export function alerts() {
   const out = [];
   for (const key of db.showIds()) {
+    if (db.isDropped(key)) continue;
     const p = db.showProgress(key);
     const show = p.show;
     if (!show?.lastAired?.date || !p.started || !p.next || !p.lastSeen) continue;
@@ -69,6 +72,7 @@ export function upcoming(limit = 12) {
   const today = new Date().toISOString().slice(0, 10);
   const out = [];
   for (const key of db.showIds()) {
+    if (db.isDropped(key)) continue;
     const show = db.getShow(key);
     if (show?.nextAir?.date && show.nextAir.date >= today) out.push({ key, show, ...show.nextAir, premiere: show.nextAir.episode === 1 });
   }

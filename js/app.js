@@ -50,9 +50,10 @@ function statTiles() {
   </section>`;
 }
 
-// Shows started but not finished, most recently watched first.
+// Shows started but not finished (and not dropped), most recently watched first.
 function continueWatching() {
   return [...db.showIds()]
+    .filter((key) => !db.isDropped(key))
     .map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }))
     .filter((x) => x.p.started && x.p.next && x.p.show)
     .sort((a, b) => b.t.localeCompare(a.t));
@@ -196,6 +197,7 @@ function search(view, _, params) {
     const key = db.showKey(r.id);
     const p = db.getShow(key) ? db.showProgress(key) : null;
     if (p?.finished) return `<button type="button" class="chip on" data-act="seen" data-kind="tv" data-id="${r.id}" aria-pressed="true">✓ Seen</button>`;
+    if (p?.started && db.isDropped(key)) return `<a class="chip" href="#/show/${r.id}">Dropped ${p.done}/${p.total}</a>`;
     if (p?.started) return `<a class="chip on" href="#/show/${r.id}">▶ ${p.done}/${p.total}</a>`;
     return `<button type="button" class="chip" data-act="seen" data-kind="tv" data-id="${r.id}" aria-pressed="false">Seen all</button>`;
   };
@@ -542,6 +544,7 @@ function show(view, id, params) {
     const p = db.showProgress(key, m);
     const nextName = p.next && seasonData[p.next.season]?.episodes.find((x) => x.n === p.next.episode)?.name;
     const pct = p.total ? Math.round((100 * p.done) / p.total) : 0;
+    const dropped = p.started && !p.finished && e.dropped;
     box.innerHTML = `
       <div class="rating-row">
         <span class="label">${p.started ? 'Your rating' : 'Rate it'}</span>
@@ -551,16 +554,18 @@ function show(view, id, params) {
       <div class="progress">
         <div class="progress-top"><b>${p.started ? `${p.done.toLocaleString()} of ${plural(p.total, 'episode')}` : 'Not started'}</b><span class="muted">${p.started ? `${pct}%` : p.total ? plural(p.total, 'episode') + ' aired' : ''}</span></div>
         <span class="bar big"><i style="width:${pct}%"></i></span>
-        <p class="muted small">${p.finished ? (m.nextAir ? `All caught up. Next episode ${m.nextAir.date ? fmtDate(m.nextAir.date) : 'announced'}.` : 'All caught up.') : p.next ? `Up next: ${epLabel(p.next.season, String(p.next.episode))}${nextName ? ` · ${esc(nextName)}` : ''}` : ''}</p>
+        ${dropped ? `<p class="dropped-note"><b>Dropped</b> ${fmtDate(todayStr(new Date(e.dropped)))}. Out of Continue watching and alerts. Your ${plural(p.episodesSeen, 'episode')} still count.</p>` : `<p class="muted small">${p.finished ? (m.nextAir ? `All caught up. Next episode ${m.nextAir.date ? fmtDate(m.nextAir.date) : 'announced'}.` : 'All caught up.') : p.next ? `Up next: ${epLabel(p.next.season, String(p.next.episode))}${nextName ? ` · ${esc(nextName)}` : ''}` : ''}</p>`}
       </div>
       <div class="actions">
-        ${p.next ? `<button type="button" class="btn primary" id="nextBtn">Watched ${epLabel(p.next.season, String(p.next.episode))}</button>` : ''}
+        ${dropped ? '<button type="button" class="btn primary" id="dropBtn">Pick it back up</button>' : ''}
+        ${p.next && !dropped ? `<button type="button" class="btn primary" id="nextBtn">Watched ${epLabel(p.next.season, String(p.next.episode))}</button>` : ''}
         <button type="button" class="btn ${p.next ? '' : 'primary'}" id="logEpsBtn">Log episodes…</button>
         <button type="button" class="btn ${p.finished ? 'on' : ''}" id="allBtn" aria-pressed="${p.finished}">${p.finished ? '✓ Seen it all' : 'Seen it all'}</button>
         <button type="button" class="btn ${e.watchlist ? 'on' : ''}" id="wlBtn" aria-pressed="${!!e.watchlist}">${e.watchlist ? '✓ Watchlist' : '+ Watchlist'}</button>
+        ${p.started && !p.finished && !dropped ? '<button type="button" class="btn" id="dropBtn">Stop watching</button>' : ''}
       </div>
       ${lists.listChips(key)}
-      <p class="muted small">${p.next ? `“Watched” puts the next episode in your diary for today. ` : ''}“Seen it all” counts every aired episode without a date.</p>`;
+      <p class="muted small">${p.next && !dropped ? `“Watched” puts the next episode in your diary for today. ` : ''}“Seen it all” counts every aired episode without a date.${p.started && !p.finished && !dropped ? ' “Stop watching” drops the show: it leaves Continue watching and alerts, and your episodes still count.' : ''}</p>`;
     lists.bindListChips(box, key, keep);
     bindStars(box, () => db.getEntry(key)?.rating ?? null, (r) => { keep(); db.setRating(key, r); });
     const ab = app.querySelector('#alertBox');
@@ -579,8 +584,21 @@ function show(view, id, params) {
         toast('Undated episodes cleared', () => db.restoreEps(key, before, prevWl));
         return;
       }
+      const prevDropped = !!e.dropped;
       const added = db.markAllAired(key);
-      toast(`${plural(added, 'episode')} counted · ${plural(db.counts().episodesSeen, 'episode')} total`, () => db.restoreEps(key, before, prevWl));
+      toast(`${plural(added, 'episode')} counted · ${plural(db.counts().episodesSeen, 'episode')} total`, () => { db.restoreEps(key, before, prevWl); if (prevDropped) db.setDropped(key, true); });
+    };
+    const db2 = box.querySelector('#dropBtn');
+    if (db2) db2.onclick = () => {
+      keep();
+      const prevWl = !!e.watchlist;
+      if (dropped) {
+        db.setDropped(key, false);
+        toast(`${m.title} is back in Continue watching`, () => db.setDropped(key, true));
+      } else {
+        db.setDropped(key, true);
+        toast(`Dropped ${m.title} · your ${plural(p.episodesSeen, 'episode')} still count`, () => { db.setDropped(key, false); if (prevWl) db.setWatchlist(key, true); });
+      }
     };
     box.querySelector('#wlBtn').onclick = () => { keep(); db.setWatchlist(key, !e.watchlist); if (!e.watchlist) toast('Added to your watchlist'); };
   };
@@ -962,12 +980,15 @@ function library(view, tab, params) {
         ${ids.length ? posterGrid(ids, { showRating: true }) : '<section class="empty-hero"><p>Every movie you’ve seen lands here, dated or not. Search for one and tap <b>Seen</b>.</p></section>'}`;
     } else if (tab === 'shows') {
       const all = [...db.showIds()].map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }));
-      const watching = all.filter((x) => x.p.started && !x.p.finished).sort((a, b) => b.t.localeCompare(a.t));
+      const isDrop = (x) => x.p.started && !x.p.finished && db.isDropped(x.key);
+      const watching = all.filter((x) => x.p.started && !x.p.finished && !isDrop(x)).sort((a, b) => b.t.localeCompare(a.t));
       const done = all.filter((x) => x.p.finished).sort((a, b) => b.t.localeCompare(a.t));
-      body = `<p class="muted small">${plural(c.episodesSeen, 'episode')} · ${plural(c.tvHours, 'hour')} of TV · ${plural(c.showsFinished, 'show')} finished</p>
+      const dropped = all.filter(isDrop).sort((a, b) => (s.library[b.key].dropped || '').localeCompare(s.library[a.key].dropped || ''));
+      body = `<p class="muted small">${plural(c.episodesSeen, 'episode')} · ${plural(c.tvHours, 'hour')} of TV · ${plural(c.showsFinished, 'show')} finished${c.showsDropped ? ` · ${c.showsDropped} dropped` : ''}</p>
         ${watching.length ? `<section><h2>Watching <span class="count">${watching.length}</span></h2>
           <div class="row-scroll wrap">${watching.filter((x) => x.p.next).map(continueCard).join('')}</div></section>` : ''}
         ${done.length ? `<section><h2>Finished <span class="count">${done.length}</span></h2>${posterGrid(done.map((x) => x.key), { progress: true })}</section>` : ''}
+        ${dropped.length ? `<section><h2>Dropped <span class="count">${dropped.length}</span></h2><p class="muted small">Shows you stopped watching. Their episodes still count. Open one to pick it back up.</p>${posterGrid(dropped.map((x) => x.key), { progress: true })}</section>` : ''}
         ${!all.length ? '<section class="empty-hero"><p>Shows you start or finish land here. Search for one, then tap <b>Seen all</b>, tick episodes, or use <b>+1 episode</b> as you go.</p></section>' : ''}`;
     } else if (tab === 'lists') {
       extra = lists.listsBody();
