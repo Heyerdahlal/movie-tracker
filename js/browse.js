@@ -22,6 +22,7 @@ function itemState(it) {
     if (!db.getShow(key)) return { seen: false, label: 'Seen' };
     const p = db.showProgress(key);
     if (p.finished) return { seen: true, label: '✓ Seen' };
+    if (p.started && db.isDropped(key)) return { seen: false, part: true, label: 'Dropped' };
     if (p.started) return { seen: false, part: true, label: `${p.done}/${p.total}` };
     return { seen: false, label: 'Seen' };
   }
@@ -90,6 +91,7 @@ export function bindGrid(root, getItems, view) {
     if (it.kind === 'tv') {
       const p = db.getShow(key) ? db.showProgress(key) : null;
       if (p?.finished) { toast('All seen. Open the show to change episodes.'); return; }
+      if (p?.started && db.isDropped(key)) { toast(`You dropped ${it.title}. Open the show to pick it back up.`); return; }
       b.disabled = true;
       b.textContent = '…';
       try {

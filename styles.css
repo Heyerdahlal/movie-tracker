@@ -260,6 +260,8 @@ a.chip.on { color: var(--good); }
 .progress { margin-bottom: 12px; }
 .progress-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .progress p { margin: 4px 0 0; }
+.dropped-note { font-size: .9rem; color: var(--muted); }
+.dropped-note b { color: var(--text); }
 
 .mini.cw { display: flex; flex-direction: column; }
 .mini.cw > a { color: var(--text); }
