@@ -4,6 +4,7 @@ import * as sync from './sync.js';
 import * as stats from './stats.js';
 import * as ctx from './context.js';
 import * as browseUi from './browse.js';
+import * as studios from './studios.js';
 import * as lists from './lists.js';
 import * as alerts from './alerts.js';
 import * as themes from './themes.js';
@@ -118,6 +119,7 @@ function home(view) {
       ${goalPanel(year, { compact: true })}
       <nav class="quick" aria-label="More ways to log">
         <a href="#/browse"><b>Catch up</b><span>Tap through the biggest films and shows</span></a>
+        <a href="#/browse?l=studio"><b>Studios</b><span>Everything from Disney, Pixar, Ghibli…</span></a>
         <a href="#/library/collections"><b>Collections</b><span>Franchises, themes, top lists</span></a>
         <a href="#/badges"><b>Badges</b><span>${badges.summaryLine()}</span></a>
         <a href="#/library/lists"><b>Lists</b><span>${db.allLists().length ? plural(db.allLists().length, 'list') : 'Favourites and more'}</span></a>
@@ -177,6 +179,15 @@ function home(view) {
 const KINDS = { all: 'All', movie: 'Movies', tv: 'Shows' };
 const SEARCH_KINDS = { ...KINDS, person: 'People' };
 
+// Typing "disney" or "ghibli" in search offers the whole studio, one tap away.
+function studioMatches(q, kind) {
+  if (kind === 'person') return '';
+  const hits = studios.matchStudios(q);
+  if (!hits.length) return '';
+  const tab = (s) => (s.kind === 'tv' || (kind === 'tv' && s.kind === 'both') ? 'tv' : 'movie');
+  return `<div class="studio-links">${hits.filter((s) => kind === 'all' || s.kind === 'both' || s.kind === kind).map((s) => `<a class="review-link studio-link" href="#/browse?${new URLSearchParams({ k: tab(s), l: 'studio', v: s.id })}"><span aria-hidden="true">${s.emoji}</span> Everything from ${esc(s.name)}<span class="muted small">Tap Seen on all you've watched →</span></a>`).join('')}</div>`;
+}
+
 function search(view, _, params) {
   let q = params.get('q') || '';
   let kind = params.get('kind') || 'all';
@@ -204,10 +215,11 @@ function search(view, _, params) {
 
   const renderResults = () => {
     if (!q) { box.innerHTML = tmdb.hasKey() ? `<p class="muted center">Type a title or a name. Original and alternative titles work too, like 葬送のフリーレン or Sousou no Frieren.</p>
-      <a class="review-link" href="#/browse">⚡ Catch up fast: browse the biggest films and shows by year, decade, genre or franchise and tap Seen on each one</a>` : keyMissingBanner(); return; }
+      <a class="review-link" href="#/browse">⚡ Catch up fast: browse the biggest films and shows by year, decade, genre, studio or franchise and tap Seen on each one</a>` : keyMissingBanner(); return; }
     const shown = results.filter((r) => kind === 'all' || r.kind === kind);
-    if (!shown.length) { box.innerHTML = `<p class="muted center">No ${kind === 'tv' ? 'shows' : kind === 'movie' ? 'movies' : 'movies or shows'} found for “${esc(q)}”.</p>`; return; }
-    box.innerHTML = `<ul class="results">${shown.map((m) => {
+    const studioLinks = studioMatches(q, kind);
+    if (!shown.length) { box.innerHTML = `${studioLinks}<p class="muted center">No ${kind === 'tv' ? 'shows' : kind === 'movie' ? 'movies' : 'movies or shows'} found for “${esc(q)}”.</p>`; return; }
+    box.innerHTML = `${studioLinks}<ul class="results">${shown.map((m) => {
       if (m.kind === 'person') return `<li class="result"><a class="result-main" href="#/person/${m.id}">
           ${m.profilePath ? `<img class="poster thumb" src="${tmdb.img(m.profilePath, 'w154')}" alt="" loading="lazy">` : poster(null, m.title, 'w154', 'poster thumb')}
           <span class="result-text"><b>${esc(m.title)}</b> <span class="tag">${esc(m.department || 'Person')}</span>

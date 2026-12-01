@@ -7,6 +7,7 @@ import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as themes from './themes.js';
 import * as people from './people.js';
+import * as studios from './studios.js';
 import { app, esc, plural, poster, toast, errorText, ensureShow, fmtDate, linkFor, keyMissingBanner } from './ui.js';
 
 const THIS_YEAR = new Date().getFullYear();
@@ -127,6 +128,7 @@ const decadesList = () => Array.from({ length: Math.floor(THIS_YEAR / 10) - 191 
 const LENSES = {
   movie: {
     known: { label: 'Most seen ever', fetch: (_, p) => tmdb.discover('movie', {}, p), what: 'the most watched films' },
+    studio: { label: 'Studios', studio: true },
     year: { label: 'By year', pick: yearsList, def: String(THIS_YEAR - 1), fetch: (v, p) => tmdb.discover('movie', { year: v }, p), what: (v) => `the biggest films of ${v}` },
     decade: { label: 'By decade', pick: decadesList, fmt: (v) => `${v}s`, def: '2000', fetch: (v, p) => tmdb.discover('movie', { from: `${v}-01-01`, to: `${Number(v) + 9}-12-31` }, p), what: (v) => `the biggest films of the ${v}s` },
     top: { label: 'Top rated', fetch: (_, p) => tmdb.topRated('movie', p), what: 'the top rated films', track: { ref: 'movies', name: 'Top 250 movies' } },
@@ -138,6 +140,7 @@ const LENSES = {
   },
   tv: {
     known: { label: 'Most seen ever', fetch: (_, p) => tmdb.discover('tv', {}, p), what: 'the most watched shows' },
+    studio: { label: 'Studios and channels', studio: true },
     year: { label: 'By year', pick: yearsList, def: String(THIS_YEAR - 1), fetch: (v, p) => tmdb.discover('tv', { year: v }, p), what: (v) => `the biggest shows from ${v}` },
     top: { label: 'Top rated', fetch: (_, p) => tmdb.topRated('tv', p), what: 'the top rated shows', track: { ref: 'shows', name: 'Top 100 shows' } },
     now: { label: 'Popular now', fetch: (_, p) => tmdb.popular('tv', p), what: 'popular shows' },
@@ -154,16 +157,40 @@ export function browse(view, _, params) {
   let kind = params?.get('k') === 'tv' ? 'tv' : 'movie';
   let lensKey = LENSES[kind][params?.get('l')] ? params.get('l') : 'known';
   let value = params?.get('v') || '';
+  let sortKey = studios.SORTS[params?.get('s')] ? params.get('s') : 'votes';
+  let customName = params?.get('n') || '';
+  let filters = null; // TMDB filters for the chosen studio, looked up once
   let hideSeen = (() => { try { return localStorage.getItem('hideSeen') === '1'; } catch { return false; } })();
   let items = [], page = 0, totalPages = 1, loading = false, seq = 0;
 
   const lens = () => LENSES[kind][lensKey];
   const val = () => (lens().pick ? (lens().pick().includes(value) ? value : lens().def) : '');
-  const setUrl = () => history.replaceState(null, '', `#/browse?${new URLSearchParams({ k: kind, l: lensKey, ...(lens().pick ? { v: val() } : {}) })}`);
+  // The chosen studio, or null while picking one.
+  const studio = () => {
+    if (!lens().studio || !value) return null;
+    if (/^c\d+$/.test(value)) return studios.customStudio(value.slice(1), customName);
+    const s = studios.getStudio(value);
+    return s && studios.studiosFor(kind).includes(s) ? s : null;
+  };
+  const setUrl = () => {
+    const st = studio();
+    const extra = lens().pick ? { v: val() } : st ? { v: st.id, ...(sortKey !== 'votes' ? { s: sortKey } : {}), ...(st.companyId ? { n: st.name } : {}) } : {};
+    history.replaceState(null, '', `#/browse?${new URLSearchParams({ k: kind, l: lensKey, ...extra })}`);
+  };
+  const pickStudio = (id, name = '') => { value = id; customName = name; sortKey = 'votes'; setUrl(); start(); window.scrollTo(0, 0); };
+  const fetchPage = async (p) => {
+    const L = lens();
+    if (!L.studio) return L.fetch(val(), p);
+    const st = studio();
+    const fkey = `${kind}:${st.id}`;
+    if (filters?.key !== fkey) filters = { key: fkey, f: await (st.companyId ? studios.customFilters(st, kind) : studios.filtersFor(st, kind)) };
+    return tmdb.discover(kind, { ...filters.f, sort: studios.SORTS[sortKey].sort }, p);
+  };
 
   const shell = () => {
     const L = lens();
-    const what = typeof L.what === 'function' ? L.what(val()) : L.what;
+    const st = studio();
+    const what = st ? `${st.name} ${kind === 'tv' ? 'shows' : 'films'}` : typeof L.what === 'function' ? L.what(val()) : L.what;
     app.innerHTML = `<h1>Catch up</h1>
       <p class="muted small lead">Tap <b>Seen</b> on everything you've watched. No dates needed, it all counts toward your totals.</p>
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
@@ -172,17 +199,24 @@ export function browse(view, _, params) {
         <a role="tab" href="#/browse?k=tv" class="${kind === 'tv' ? 'sel' : ''}" aria-selected="${kind === 'tv'}">Shows</a>
       </div>
       <div class="filter-row lens-row" role="group" aria-label="List">${Object.entries(LENSES[kind]).map(([k, v]) => `<button type="button" class="chip ${k === lensKey ? 'sel' : ''}" data-lens="${k}" aria-pressed="${k === lensKey}">${esc(v.label)}</button>`).join('')}</div>
-      ${L.special ? '<div id="franchises"></div>' : `
+      ${L.special ? '<div id="franchises"></div>' : L.studio && !st ? '<div id="studios"></div>' : `
+      ${st ? studioHead(st, kind) : ''}
       <div class="toolbar">
-        ${L.pick ? `<label class="small">${esc(L.label.replace('By ', ''))} <select id="pick">${L.pick().map((x) => `<option value="${esc(x)}" ${x === val() ? 'selected' : ''}>${esc(L.fmt ? L.fmt(x) : x)}</option>`).join('')}</select></label>` : '<span></span>'}
+        ${st ? `<label class="small">Order <select id="sort">${Object.entries(studios.SORTS).map(([k, v]) => `<option value="${k}" ${k === sortKey ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>` : L.pick ? `<label class="small">${esc(L.label.replace('By ', ''))} <select id="pick">${L.pick().map((x) => `<option value="${esc(x)}" ${x === val() ? 'selected' : ''}>${esc(L.fmt ? L.fmt(x) : x)}</option>`).join('')}</select></label>` : '<span></span>'}
         <label class="check small"><input type="checkbox" id="hideSeen" ${hideSeen ? 'checked' : ''}> Hide what I've seen</label>
       </div>
       ${L.track ? `<div id="trackBox"></div>` : ''}
       <div id="prog"></div>
       <div id="grid"></div>
-      <div id="more" class="center"></div>`}`;
+      <div id="more" class="center"></div>
+      ${st ? `<p class="muted small">Everything TMDB credits to ${esc(st.name)}${kind === 'movie' ? `, leaving out shorts and films fewer than ${studios.MIN_VOTES.movie} people have rated` : `, leaving out shows fewer than ${studios.MIN_VOTES.tv} people have rated`}. The list updates itself as new ${kind === 'tv' ? 'shows' : 'films'} come out.</p>` : ''}`}`;
     app.querySelectorAll('[data-lens]').forEach((b) => (b.onclick = () => { lensKey = b.dataset.lens; value = ''; setUrl(); start(); }));
     if (L.special) { franchises(app.querySelector('#franchises'), view); return; }
+    if (L.studio && !st) { studioChooser(app.querySelector('#studios'), kind, view, pickStudio); return; }
+    if (st) {
+      app.querySelector('#changeStudio').onclick = () => { value = ''; setUrl(); start(); };
+      app.querySelector('#sort').onchange = (e) => { sortKey = e.target.value; setUrl(); start(); };
+    }
     const pick = app.querySelector('#pick');
     if (pick) pick.onchange = () => { value = pick.value; setUrl(); start(); };
     app.querySelector('#hideSeen').onchange = (e) => { hideSeen = e.target.checked; try { localStorage.setItem('hideSeen', hideSeen ? '1' : '0'); } catch {} paint(); maybeMore(); };
@@ -232,7 +266,7 @@ export function browse(view, _, params) {
     const mine = seq;
     loading = true; paintMore();
     try {
-      const r = await lens().fetch(val(), page + 1);
+      const r = await fetchPage(page + 1);
       if (mine !== seq || view.dead) return;
       page = r.page; totalPages = r.totalPages;
       const have = new Set(items.map(keyOf));
@@ -250,13 +284,17 @@ export function browse(view, _, params) {
   };
 
   // With "hide seen" on, keep loading until there is something to tap.
-  const maybeMore = () => { if (hideSeen && shown().length < 12 && page < totalPages && page < 15) load(); };
+  // A studio list loads in full (up to 500 titles), so "seen X of Y" is the real count.
+  const maybeMore = () => {
+    if (studio() && page < totalPages && page < 25) load();
+    else if (hideSeen && shown().length < 12 && page < totalPages && page < 15) load();
+  };
 
   const start = () => {
     seq++;
     items = []; page = 0; totalPages = 1; loading = false;
     shell();
-    if (!lens().special && tmdb.hasKey()) load();
+    if (!lens().special && (!lens().studio || studio()) && tmdb.hasKey()) load();
   };
 
   // Load the next page when the bottom comes into view.
@@ -274,6 +312,43 @@ export function browse(view, _, params) {
     paintProgress();
   };
   start();
+}
+
+// ---- Studios and channels ----------------------------------------------------------
+
+function studioHead(st, kind) {
+  return `<div class="studio-head"><span class="theme-emoji" aria-hidden="true">${st.emoji}</span>
+    <div class="studio-name"><h2>${esc(st.name)}</h2>${st.blurb ? `<p class="muted small">${esc(st.blurb)}</p>` : ''}</div>
+    <button type="button" class="btn" id="changeStudio">Change</button></div>`;
+}
+
+function studioChooser(box, kind, view, pick) {
+  const list = studios.studiosFor(kind);
+  const groups = [...new Set(list.map((s) => s.group))];
+  box.innerHTML = `
+    <form class="searchbar" id="studioSearch" role="search"><input type="search" name="q" placeholder="Find any studio, like Ghibli, A24 or Aardman" aria-label="Find a studio" autocomplete="off"></form>
+    <div id="studioResults"></div>
+    ${groups.map((g) => `<section><h2>${esc(g)}</h2><div class="filter-row wrap">${list.filter((s) => s.group === g).map((s) => `<button type="button" class="chip studio-chip" data-studio="${esc(s.id)}"><span aria-hidden="true">${s.emoji}</span> ${esc(s.name)}</button>`).join('')}</div></section>`).join('')}
+    <p class="muted small">Pick one to see everything it made, straight from TMDB, and tap <b>Seen</b> on all you've watched.</p>`;
+  box.querySelectorAll('[data-studio]').forEach((b) => (b.onclick = () => pick(b.dataset.studio)));
+  const out = box.querySelector('#studioResults');
+  const find = async (q) => {
+    // Our own list first: "disney" should open Disney, not 40 look-alikes.
+    const ours = studios.matchStudios(q).filter((s) => list.includes(s));
+    out.innerHTML = '<p class="muted">Searching…</p>';
+    try {
+      const r = await tmdb.searchCompanies(q);
+      if (view.dead) return;
+      const rows = [
+        ...ours.map((s) => `<li><button type="button" class="studio-row" data-studio="${esc(s.id)}"><span class="studio-logo" aria-hidden="true">${s.emoji}</span><b>${esc(s.name)}</b></button></li>`),
+        ...r.slice(0, 15).map((c) => `<li><button type="button" class="studio-row" data-co="${c.id}" data-name="${esc(c.name)}">${c.logo ? `<img class="studio-logo" src="${tmdb.img(c.logo, 'w92')}" alt="" loading="lazy">` : '<span class="studio-logo" aria-hidden="true">🏢</span>'}<b>${esc(c.name)}</b>${c.country ? `<span class="muted small">${esc(c.country)}</span>` : ''}</button></li>`),
+      ];
+      out.innerHTML = rows.length ? `<ul class="studio-results">${rows.join('')}</ul>` : `<p class="muted">No studio found for “${esc(q)}”.</p>`;
+      out.querySelectorAll('[data-studio]').forEach((b) => (b.onclick = () => pick(b.dataset.studio)));
+      out.querySelectorAll('[data-co]').forEach((b) => (b.onclick = () => pick(`c${b.dataset.co}`, b.dataset.name)));
+    } catch (e) { out.innerHTML = errorText(e); }
+  };
+  box.querySelector('#studioSearch').addEventListener('submit', (e) => { e.preventDefault(); const q = new FormData(e.target).get('q').trim(); if (q) find(q); });
 }
 
 // ---- Franchises ---------------------------------------------------------------

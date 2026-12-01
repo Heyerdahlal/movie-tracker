@@ -237,7 +237,10 @@ async function list(path, params, kind, page) {
 
 // kind "movie" or "tv". Sorting by number of votes finds the films most
 // people have actually seen, which is what catching up needs.
-export function discover(kind, { year, from, to, genre, lang, keywords, companies, sort = 'vote_count.desc', minVotes } = {}, page = 1) {
+export function discover(kind, { year, from, to, genre, lang, keywords, companies, networks, runtimeMin, sort = 'vote_count.desc', minVotes } = {}, page = 1) {
+  // Date sorts are named differently for films and shows.
+  if (kind === 'tv') sort = sort.replace('primary_release_date', 'first_air_date');
+  else sort = sort.replace('first_air_date', 'primary_release_date');
   const p = { sort_by: sort };
   if (kind === 'movie') {
     if (year) p.primary_release_year = year;
@@ -253,6 +256,8 @@ export function discover(kind, { year, from, to, genre, lang, keywords, companie
   if (minVotes) p['vote_count.gte'] = minVotes;
   if (keywords) p.with_keywords = keywords;
   if (companies) p.with_companies = companies;
+  if (networks && kind === 'tv') p.with_networks = networks;
+  if (runtimeMin) p['with_runtime.gte'] = runtimeMin;
   return list(`/discover/${kind}`, p, kind, page);
 }
 
@@ -291,6 +296,27 @@ export async function companyId(name) {
   const data = await get('/search/company', { query: name });
   return exactName(data.results || [], name)?.id || null;
 }
+// Every studio with exactly this name. TMDB sometimes has two entries for the
+// same studio (an old and a new one), and a film may be credited to either.
+export async function companyIds(name) {
+  const data = await get('/search/company', { query: name });
+  return (data.results || []).filter((r) => norm(r.name) === norm(name)).map((r) => r.id);
+}
+// Any studio, for "find a studio". Logos first: those are the real, active ones.
+export async function searchCompanies(query) {
+  const data = await get('/search/company', { query });
+  return (data.results || []).map((c) => ({ id: c.id, name: c.name, logo: c.logo_path || null, country: c.origin_country || '' }))
+    .sort((a, b) => (!!b.logo - !!a.logo));
+}
+export async function company(id) {
+  const c = await get(`/company/${id}`);
+  return { id: c.id, name: c.name, logo: c.logo_path || null, country: c.origin_country || '' };
+}
+export async function network(id) {
+  const n = await get(`/network/${id}`);
+  return { id: n.id, name: n.name, logo: n.logo_path || null, country: n.origin_country || '' };
+}
+export const sameName = (a, b) => norm(a) === norm(b);
 export async function personId(name) {
   const data = await get('/search/person', { query: name, include_adult: 'false' });
   return pickByName(data.results || [], name)?.id || null;
