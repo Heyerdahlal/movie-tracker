@@ -359,7 +359,7 @@ const personCache = new Map();
 export async function person(id) {
   if (personCache.has(String(id))) return personCache.get(String(id));
   const p = await get(`/person/${id}`, { append_to_response: 'movie_credits,tv_credits' });
-  const credits = (arr, kind) => (arr || []).map((c) => ({ ...item(c, kind), character: c.character || '', job: c.job || '', department: c.department || '', episodes: c.episode_count || 0 }));
+  const credits = (arr, kind) => (arr || []).map((c) => ({ ...item(c, kind), character: c.character || '', job: c.job || '', department: c.department || '', episodes: c.episode_count || 0, order: c.order ?? null }));
   const out = {
     id: p.id,
     name: p.name,
@@ -410,4 +410,22 @@ export async function providers(key) {
   provMem.set(k, v);
   try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
   return v;
+}
+
+// ---- Recommendations ------------------------------------------------------------
+// TMDB's "people who liked this also liked" list for one title. key is "123"
+// for a movie or "tv:123" for a show. Kept on this device for a week.
+
+export async function recommendations(key) {
+  const k = `recs:${key}`;
+  try {
+    const v = JSON.parse(localStorage.getItem(k) || 'null');
+    if (v && Date.now() - v.at < 7 * 864e5) return v.items;
+  } catch {}
+  const tv = String(key).startsWith('tv:');
+  const id = String(key).replace(/^tv:/, '');
+  const data = await get(`/${tv ? 'tv' : 'movie'}/${id}/recommendations`, { page: 1 });
+  const items = (data.results || []).map((m) => ({ ...item(m, tv ? 'tv' : 'movie'), voteAvg: m.vote_average || 0 }));
+  try { localStorage.setItem(k, JSON.stringify({ at: Date.now(), items })); } catch {}
+  return items;
 }
