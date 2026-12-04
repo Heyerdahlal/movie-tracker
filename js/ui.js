@@ -112,3 +112,28 @@ export async function ensureShow(id) {
   return snap;
 }
 
+
+// ---- Trailers ---------------------------------------------------------------------
+// Played from YouTube's privacy-enhanced player in the app's own dialog.
+
+export function trailerButton(m) {
+  return m?.trailer?.key ? `<button type="button" class="btn trailer-btn" data-trailer="${esc(m.trailer.key)}" data-trailer-title="${esc(m.title)}"><span aria-hidden="true">▶</span> Trailer</button>` : '';
+}
+
+export function playTrailer(key, title = '') {
+  if (!navigator.onLine) { toast('Trailers need a connection'); return; }
+  modal.innerHTML = `<div class="trailer-box">
+    <header class="row"><h2>${esc(title)}</h2><span class="spacer"></span><button type="button" class="btn" id="trailerClose">Close</button></header>
+    <div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?autoplay=1&rel=0&playsinline=1" title="${esc(title)} trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <p class="muted small">Trailer from YouTube.</p>
+  </div>`;
+  modal.classList.add('wide');
+  modal.querySelector('#trailerClose').onclick = () => modal.close();
+  modal.addEventListener('close', () => { modal.classList.remove('wide'); if (modal.querySelector('.trailer-box')) modal.innerHTML = ''; }, { once: true });
+  modal.showModal();
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-trailer]');
+  if (b) { e.preventDefault(); playTrailer(b.dataset.trailer, b.dataset.trailerTitle); }
+});

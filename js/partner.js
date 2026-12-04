@@ -19,6 +19,7 @@ import * as db from './db.js';
 import * as sync from './sync.js';
 import * as tmdb from './tmdb.js';
 import * as couple from './couple.js';
+import * as match from './match.js';
 import { app, esc, fmtDate, plural, epLabel, linkFor, poster, stars, toast } from './ui.js';
 
 const LOG_FILE = 'reel-log.json';
@@ -165,7 +166,7 @@ export function titlePanel(key) {
   if (e.watchlist) parts.push('<span class="tag wl">On watchlist</span>');
   const last = data.watches.filter((w) => w.movieId === key).sort(db.byDateDesc)[0];
   if (last) parts.push(`<span class="muted">last ${fmtDate(last.date)}</span>`);
-  return `<section class="panel partner-line" id="partnerLine"><a class="who" href="#/together">${esc(name())}</a> ${parts.length ? parts.join(' <span class="dot">·</span> ') : `<span class="muted">hasn't seen this</span>`}${couple.titleExtra(key)}</section>`;
+  return `<section class="panel partner-line" id="partnerLine"><a class="who" href="#/together">${esc(name())}</a> ${parts.length ? parts.join(' <span class="dot">·</span> ') : `<span class="muted">hasn't seen this</span>`}${couple.titleExtra(key)}${match.titleSecret(key)}</section>`;
 }
 
 // One line for the Home quick links.
@@ -183,7 +184,7 @@ export function homeLink() {
 
 // ---- Together page ------------------------------------------------------------
 
-const TABS = { overview: 'Overview', pick: 'Movie night', taste: 'Taste match', stats: 'Together', recs: 'Recommend', watchlist: 'Watchlist', seen: 'Seen', diary: 'Diary' };
+const TABS = { overview: 'Overview', pick: 'Movie night', swipe: 'Swipe', taste: 'Taste match', stats: 'Together', recs: 'Recommend', watchlist: 'Watchlist', seen: 'Seen', diary: 'Diary' };
 
 function grid(keys, meta = () => '') {
   return `<ul class="grid">${keys.map((k) => {
@@ -278,9 +279,9 @@ export function togetherView(view, tab, params) {
       body = `<div class="filter-row">${Object.entries(labels).map(([k, v]) => `<a class="chip ${filter === k ? 'sel' : ''}" href="#/together/seen?f=${k}">${v} ${sets[k].length.toLocaleString()}</a>`).join('')}</div>
         ${filter === 'only' || filter === 'them' ? `<p class="muted small">${filter === 'only' ? `What ${who} has seen and you haven't. Good picks to ask about.` : ''}</p>` : ''}
         ${keys.length ? grid(keys, bothScores(me, them)) : `<section class="empty-hero"><p>Nothing here.</p></section>`}`;
-    } else if (couple.TAB_VIEWS[tab]) {
-      extra = couple.TAB_VIEWS[tab](view, params, render);
-      body = extra.html;
+    } else if (couple.TAB_VIEWS[tab] || match.TAB_VIEWS[tab]) {
+      extra = (couple.TAB_VIEWS[tab] || match.TAB_VIEWS[tab])(view, params, render);
+      body = tab === 'stats' ? match.secretSection() + extra.html : extra.html;
     } else {
       body = data.watches.length ? diaryRows(data.watches, 300) : `<section class="empty-hero"><p>${who} hasn't logged a dated watch yet.</p></section>`;
     }

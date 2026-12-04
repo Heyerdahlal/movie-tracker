@@ -148,6 +148,35 @@ sender's own log (`couple` in reel-log.json) and the other reads it. Watching
 together is a diary entry with the other's name under "With"; the other app
 offers to log the same entry in one tap.
 
+- **Swipe** (`js/match.js`): each person says yes or no to suggestions on
+  their own; only titles you both said yes to show up as matches. Answers are
+  never shown to the other person.
+- **Rate in secret**: after a film logged with the other's name under "With",
+  each rating waits in your own log (`couple.blind`) and is put on the film
+  only once you have both rated. Then both scores are revealed side by side.
+
+## Everyday shortcuts
+
+- **Next up** on Home: every show you're partway through, one tap logs the
+  next episode for today.
+- **Undo** on every log, rating, watchlist change and diary edit.
+- **Works without signal**: everything is saved on the device first and syncs
+  when you're back. TMDB pages you've opened before are kept by the service
+  worker, and search falls back to titles already in your log.
+- **Trailers** on every title page (YouTube, privacy-enhanced player).
+- **Now on your services** (`js/streams.js`): choose your services in
+  Settings; once a day the watchlist is checked and Home tells you when a
+  title arrives on one of them or leaves one. TMDB has no leaving dates.
+- **Watchlist notes and must-sees** (`js/watchnote.js`).
+
+## For fun
+
+- **Head to head** (`#/rank`, `js/rank.js`): pick the better of two titles;
+  an Elo score turns the picks (stored as `duels`) into a ranked list.
+- **Monthly recap** (`#/recap/2026-11`, `js/recap.js`).
+- **Watch order** (`#/order`, `js/order.js`): story and release order for
+  big franchises, hand-picked, plus the next film on every collection page.
+
 ## TMDB key
 
 Create a free account at themoviedb.org, then copy the API Read Access Token
