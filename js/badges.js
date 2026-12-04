@@ -65,6 +65,29 @@ function facts() {
     else { filmsPerDay.set(w.date, (filmsPerDay.get(w.date) || 0) + 1); filmsPerMonth.set(w.date.slice(0, 7), (filmsPerMonth.get(w.date.slice(0, 7)) || 0) + 1); }
   }
   const max = (m) => Math.max(0, ...m.values());
+
+  // Titles finished per calendar year: each film with a dated watch that year
+  // (once per year, however often it was seen), plus each season finished that
+  // year. A season counts in the year of the latest diary date among its
+  // episodes, once every episode of a fully aired season is seen.
+  const titlesPerYear = new Map();
+  const bump = (y) => titlesPerYear.set(y, (titlesPerYear.get(y) || 0) + 1);
+  const filmYears = new Set();
+  for (const w of movieWatches) if (w.date) filmYears.add(`${w.movieId}@${w.date.slice(0, 4)}`);
+  for (const k of filmYears) bump(k.slice(-4));
+  for (const x of shows) {
+    const seen = db.seenEpisodes(x.key);
+    const lastDate = new Map(); // season -> latest dated watch
+    for (const w of s.watches) if (w.movieId === x.key && w.kind === 'tv' && w.date && w.date > (lastDate.get(Number(w.season)) || '')) lastDate.set(Number(w.season), w.date);
+    for (const sn of x.m.seasons || []) {
+      const n = sn.n, eps = sn.episodes || 0, d = lastDate.get(n);
+      if (!n || !eps || !d || db.airedCount(x.m, n) < eps) continue;
+      const set = seen.get(n) || new Set();
+      let all = true;
+      for (let i = 1; i <= eps && all; i++) all = set.has(i);
+      if (all) bump(d.slice(0, 4));
+    }
+  }
   const streak = stats.streaks(s.watches.map((w) => w.date).filter(Boolean), dayStr(new Date())).best.length;
 
   // Directors with five or more of their films seen.
@@ -83,7 +106,7 @@ function facts() {
   for (const x of shows) if (anime(x.m)) animeEps += x.p.episodesSeen;
 
   return {
-    c, movies, shows, has, kw, anime, rewatches, mostViews, streak, animeEps,
+    c, movies, shows, has, kw, anime, rewatches, mostViews, streak, animeEps, maxTitlesYear: max(titlesPerYear),
     genre: (g) => movies.filter((m) => has(m, g)).length,
     keyword: (re) => movies.filter((m) => kw(m, re)).length,
     maxFilmsDay: max(filmsPerDay), maxEpsDay: max(epsPerDay), maxFilmsMonth: max(filmsPerMonth),
@@ -179,6 +202,7 @@ export const BADGES = [
   { id: 'marathon', group: 'Habits', emoji: '🏃', name: 'Movie Marathon', what: 'films in one day', tiers: [2, 3, 4, 5, 6, 7], dated: true, value: (f) => f.maxFilmsDay },
   { id: 'binge', group: 'Habits', emoji: '🛋️', name: 'Just One More', what: 'episodes in one day', tiers: [3, 5, 8, 12, 16, 20], dated: true, value: (f) => f.maxEpsDay },
   { id: 'month', group: 'Habits', emoji: '📅', name: 'Big Month', what: 'films in one month', tiers: [5, 10, 15, 20, 30, 45], dated: true, value: (f) => f.maxFilmsMonth },
+  { id: 'year-titles', group: 'Habits', emoji: '🗓️', name: 'Full Calendar', what: 'films and seasons finished in one year (best year)', tiers: [25, 50, 100, 175, 250, 365], dated: true, value: (f) => f.maxTitlesYear },
   { id: 'cinema', group: 'Habits', emoji: '🎟️', name: 'Big Screen', what: 'cinema trips', tiers: [5, 25, 75, 150, 300, 500], dated: true, value: (f) => f.cinema },
   { id: 'fresh', group: 'Habits', emoji: '🆕', name: 'Opening Week', what: 'films watched within 45 days of release', tiers: [3, 10, 25, 50, 100, 200], dated: true, value: (f) => f.fresh },
   { id: 'company', group: 'Habits', emoji: '👯', name: 'Watch Party', what: 'watches with someone', tiers: [5, 25, 75, 150, 300, 500], dated: true, value: (f) => f.company },
