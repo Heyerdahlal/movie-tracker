@@ -11,6 +11,7 @@ import * as themes from './themes.js';
 import * as badges from './badges.js';
 import * as people from './people.js';
 import * as partner from './partner.js';
+import * as couple from './couple.js';
 import * as nav from './nav.js';
 import * as recs from './recs.js';
 import * as tonight from './tonight.js';
@@ -123,6 +124,7 @@ function home(view) {
         <div class="section-head"><h2>New for you <span class="count">${fresh.length}</span></h2></div>
         <ul class="alert-list">${fresh.map(alertCard).join('')}</ul>
       </section>` : ''}
+      ${couple.homeSection()}
       ${statTiles()}
       ${goalPanel(year, { compact: true })}
       <nav class="quick" aria-label="What to watch">
