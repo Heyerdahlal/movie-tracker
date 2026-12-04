@@ -175,7 +175,7 @@ export const BADGES = [
   { id: 'long-haul', group: 'Eras and lengths', emoji: '🚂', name: 'Long Haul', what: 'shows with 100+ episodes seen', tiers: [1, 3, 6, 12, 20, 30], value: (f) => f.shows.filter((x) => x.p.episodesSeen >= 100).length },
 
   // Habits (these need dated watches)
-  { id: 'streak', group: 'Habits', emoji: '🔥', name: 'On a Roll', what: 'days in a row with a watch', tiers: [3, 7, 14, 30, 60, 100], dated: true, value: (f) => f.streak },
+  { id: 'streak', group: 'Habits', emoji: '🔥', name: 'On a Roll', what: 'days in a row with a watch', tiers: [3, 7, 30, 90, 180, 365], dated: true, value: (f) => f.streak },
   { id: 'marathon', group: 'Habits', emoji: '🏃', name: 'Movie Marathon', what: 'films in one day', tiers: [2, 3, 4, 5, 6, 7], dated: true, value: (f) => f.maxFilmsDay },
   { id: 'binge', group: 'Habits', emoji: '🛋️', name: 'Just One More', what: 'episodes in one day', tiers: [3, 5, 8, 12, 16, 20], dated: true, value: (f) => f.maxEpsDay },
   { id: 'month', group: 'Habits', emoji: '📅', name: 'Big Month', what: 'films in one month', tiers: [5, 10, 15, 20, 30, 45], dated: true, value: (f) => f.maxFilmsMonth },
@@ -232,6 +232,9 @@ function checkNew() {
   timer = setTimeout(() => {
     const now = Object.fromEntries(all().list.map((b) => [b.id, b.tier]));
     const before = seenTiers();
+    // On a Roll was respaced to run up to 365 days (Dec 2026). Reset what this
+    // device remembers for it to the new tier, so later tiers still get a toast.
+    if (before && !before['streak-365']) { before.streak = now.streak; before['streak-365'] = 1; }
     saveTiers(before ? { ...before, ...Object.fromEntries(Object.entries(now).filter(([k, t]) => t > (before[k] ?? -1))) } : now);
     if (!before) return; // first run on this device: no fanfare for old history
     const up = all().list.filter((b) => b.tier > (before[b.id] ?? -1));
