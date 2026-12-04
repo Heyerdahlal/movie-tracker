@@ -127,7 +127,8 @@ function summarize(state) {
     const watchlist = db.watchlistIds();
     const s = db.getState();
     const rating = (k) => s.library[k]?.rating || null;
-    return { counts, seen, shows, watchlist, wlSet: new Set(watchlist), rating, state: s };
+    const favs = db.favouriteIds();
+    return { counts, seen, shows, watchlist, wlSet: new Set(watchlist), favs, favSet: new Set(favs), rating, state: s };
   });
 }
 
@@ -163,6 +164,7 @@ export function titlePanel(key) {
     parts.push(n > 1 ? `Seen ${n}×` : 'Seen');
   }
   if (e.rating) parts.push(stars(db.score(e.rating), { size: 'sm' }));
+  if (e.fav) parts.push('<span class="tag fav">♥ Favourite</span>');
   if (e.watchlist) parts.push('<span class="tag wl">On watchlist</span>');
   const last = data.watches.filter((w) => w.movieId === key).sort(db.byDateDesc)[0];
   if (last) parts.push(`<span class="muted">last ${fmtDate(last.date)}</span>`);
@@ -184,7 +186,7 @@ export function homeLink() {
 
 // ---- Together page ------------------------------------------------------------
 
-const TABS = { overview: 'Overview', pick: 'Movie night', swipe: 'Swipe', taste: 'Taste match', stats: 'Together', recs: 'Recommend', watchlist: 'Watchlist', seen: 'Seen', diary: 'Diary' };
+const TABS = { overview: 'Overview', pick: 'Movie night', swipe: 'Swipe', taste: 'Taste match', stats: 'Together', recs: 'Recommend', favs: '♥ Favourites', watchlist: 'Watchlist', seen: 'Seen', diary: 'Diary' };
 
 function grid(keys, meta = () => '') {
   return `<ul class="grid">${keys.map((k) => {
@@ -238,6 +240,7 @@ export function togetherView(view, tab, params) {
     let extra = null;
     if (tab === 'overview') {
       const shared = me.watchlist.filter((k) => them.wlSet.has(k));
+      const bothFav = them.favs.filter((k) => me.favSet.has(k));
       const seenBoth = [...them.seen].filter((k) => me.seen.has(k));
       const rated = seenBoth.filter((k) => me.rating(k) && them.rating(k));
       const gap = rated.length ? rated.reduce((n, k) => n + Math.abs(db.score(me.rating(k)) - db.score(them.rating(k))), 0) / rated.length : 0;
@@ -261,6 +264,7 @@ export function togetherView(view, tab, params) {
         </section>
         ${couple.overviewExtra()}
         ${shared.length ? `<section><div class="section-head"><h2>You both want to watch</h2><a href="#/together/watchlist?f=both">All</a></div>${row(shared.slice(0, 20))}</section>` : ''}
+        ${them.favs.length ? `<section><div class="section-head"><h2>${bothFav.length ? 'You both love' : `${who}'s favourites`}</h2><a href="#/together/favs${bothFav.length ? '?f=both' : ''}">All</a></div>${row((bothFav.length ? bothFav : them.favs).slice(0, 20))}</section>` : ''}
         ${them.watchlist.length ? `<section><div class="section-head"><h2>${who}'s watchlist</h2><a href="#/together/watchlist">All ${them.watchlist.length}</a></div>${row(them.watchlist.slice(0, 20))}</section>` : ''}
         ${data.watches.length ? `<section><div class="section-head"><h2>${who}'s latest</h2><a href="#/together/diary">Diary</a></div>${diaryRows(data.watches, 6)}</section>` : ''}
         ${!them.seen.size && !them.watchlist.length ? `<section class="empty-hero"><p>${who}'s log is empty so far. It shows up here as soon as they start logging.</p></section>` : ''}`;
@@ -270,6 +274,14 @@ export function togetherView(view, tab, params) {
       const keys = filter === 'both' ? all.filter((k) => me.wlSet.has(k)) : filter === 'new' ? all.filter((k) => !me.seen.has(k)) : all;
       body = `<div class="filter-row">${Object.entries(chips).map(([k, v]) => `<a class="chip ${filter === k ? 'sel' : ''}" href="#/together/watchlist${k ? '?f=' + k : ''}">${v}</a>`).join('')}</div>
         ${keys.length ? grid(keys, (k) => (me.seen.has(k) ? '<span class="tag">You’ve seen it</span>' : me.wlSet.has(k) ? '<span class="tag wl">On yours</span>' : '')) : `<section class="empty-hero"><p>Nothing here.</p></section>`}`;
+    } else if (tab === 'favs') {
+      const sets = { them: them.favs, both: them.favs.filter((k) => me.favSet.has(k)), new: them.favs.filter((k) => !me.seen.has(k)), me: me.favs };
+      const labels = { them: `${who}'s favourites`, both: 'You both love', new: "You haven't seen", me: 'Yours' };
+      if (!sets[filter]) filter = 'them';
+      const keys = sets[filter];
+      body = `<div class="filter-row">${Object.entries(labels).map(([k, v]) => `<a class="chip ${filter === k ? 'sel' : ''}" href="#/together/favs?f=${k}">${v} ${sets[k].length.toLocaleString()}</a>`).join('')}</div>
+        ${filter === 'new' && keys.length ? `<p class="muted small">${who} loves these and you haven't seen them yet. Good picks for a movie night.</p>` : ''}
+        ${keys.length ? grid(keys, bothScores(me, them)) : `<section class="empty-hero"><p>${filter === 'me' ? 'Tap <b>♡ Favourite</b> on a film or show you have seen to add it here.' : filter === 'them' ? `${who} hasn't marked any favourites yet. They tap <b>♡ Favourite</b> on a title page in their own app.` : 'Nothing here.'}</p></section>`}`;
     } else if (tab === 'seen') {
       const theirs = [...them.seen], mine = [...me.seen];
       const sets = { them: theirs, both: theirs.filter((k) => me.seen.has(k)), only: theirs.filter((k) => !me.seen.has(k)), me: mine.filter((k) => !them.seen.has(k)) };

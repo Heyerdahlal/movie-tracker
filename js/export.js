@@ -18,7 +18,7 @@ export function titlesCsv() {
   const s = db.getState();
   const keys = new Set([...db.watchedIds(), ...db.showIds(), ...db.watchlistIds()]);
   for (const [k, e] of Object.entries(s.library)) if (e.rating) keys.add(k);
-  const rows = [['Type', 'Title', 'Original title', 'Year', 'Status', 'Your rating (out of 10)', 'Times in diary', 'First diary date', 'Last diary date', 'Seen without a date', 'Episodes seen', 'Runtime (min)', 'Genres', 'Directors', 'Language', 'On watchlist', 'TMDB id', 'IMDb id']];
+  const rows = [['Type', 'Title', 'Original title', 'Year', 'Status', 'Your rating (out of 10)', 'Times in diary', 'First diary date', 'Last diary date', 'Seen without a date', 'Episodes seen', 'Runtime (min)', 'Genres', 'Directors', 'Language', 'On watchlist', 'Favourite', 'TMDB id', 'IMDb id']];
   for (const key of keys) {
     const m = s.movies[key] || {};
     const e = s.library[key] || {};
@@ -31,7 +31,7 @@ export function titlesCsv() {
       eps = p.episodesSeen;
       status = p.finished ? 'Finished' : p.started ? (db.isDropped(key) ? 'Dropped' : 'Watching') : e.watchlist ? 'Watchlist' : '';
     } else status = db.isWatched(key) ? 'Seen' : e.watchlist ? 'Watchlist' : '';
-    rows.push([tv ? 'Show' : 'Movie', m.title || '', m.originalTitle && m.originalTitle !== m.title ? m.originalTitle : '', m.year || '', status, db.score(e.rating) ?? '', ws.length || '', dates[0] || '', dates[dates.length - 1] || '', !tv && e.seen ? 'Yes' : '', eps, tv ? (m.episodeRuntime || '') : (m.runtime || ''), (m.genres || []).join('; '), (m.directors || m.creators || []).map((d) => d.name).join('; '), m.originalLanguage || '', e.watchlist ? 'Yes' : '', db.tmdbIdOf(key), m.imdbId || '']);
+    rows.push([tv ? 'Show' : 'Movie', m.title || '', m.originalTitle && m.originalTitle !== m.title ? m.originalTitle : '', m.year || '', status, db.score(e.rating) ?? '', ws.length || '', dates[0] || '', dates[dates.length - 1] || '', !tv && e.seen ? 'Yes' : '', eps, tv ? (m.episodeRuntime || '') : (m.runtime || ''), (m.genres || []).join('; '), (m.directors || m.creators || []).map((d) => d.name).join('; '), m.originalLanguage || '', e.watchlist ? 'Yes' : '', e.fav ? 'Yes' : '', db.tmdbIdOf(key), m.imdbId || '']);
   }
   rows.splice(1, rows.length - 1, ...rows.slice(1).sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1])));
   return csv(rows);

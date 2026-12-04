@@ -68,6 +68,8 @@
 //                merged per id.
 //   library[key].wlNote      a short note on a watchlist title ("Kim says
 //                            it's great"), and wlPriority true for a must-see.
+//   library[key].fav       when you marked the title a favourite (ISO time),
+//                            absent when it isn't one. Films and shows alike.
 //   duels:       { ["<key>|<key>"]: { a, b, w, updatedAt } } head to head
 //                picks (js/rank.js): which of two titles you liked more. One
 //                record per pair, so picking again replaces the old answer.
@@ -264,10 +266,32 @@ export function setWatchlistInfo(key, { note, priority } = {}) {
   save();
 }
 
+// ---- Favourites ------------------------------------------------------------
+// Titles you mark yourself with ♥. Stored as the time you marked it, so the
+// newest favourites come first. Rides on the library entry, so it syncs and
+// merges like a rating does.
+
+export const isFavourite = (key) => !!state.library[String(key)]?.fav;
+
+export function setFavourite(key, on) {
+  const e = entry(key);
+  if (on) e.fav = e.fav || new Date().toISOString();
+  else delete e.fav;
+  touch(e);
+  save();
+}
+
+export function favouriteIds() {
+  return Object.entries(state.library)
+    .filter(([, e]) => e.fav)
+    .sort((a, b) => String(b[1].fav).localeCompare(String(a[1].fav)))
+    .map(([id]) => id);
+}
+
 // ---- Undo ------------------------------------------------------------------
 // A copy of a title's seen / rating / watchlist fields, put back by Undo.
 // Episodes are left alone (restoreEps handles those with fresh stamps).
-const UNDO_FIELDS = ['seen', 'rating', 'watchlist', 'watchlistAddedAt', 'seenMarkedAt', 'wlNote', 'wlPriority'];
+const UNDO_FIELDS = ['seen', 'rating', 'watchlist', 'watchlistAddedAt', 'seenMarkedAt', 'wlNote', 'wlPriority', 'fav'];
 export function captureEntry(key) {
   const e = state.library[String(key)];
   const out = {};
@@ -276,7 +300,7 @@ export function captureEntry(key) {
 }
 export function restoreEntry(key, copy) {
   const e = entry(key);
-  for (const f of UNDO_FIELDS) { if (copy[f] === null || copy[f] === undefined) { if (f === 'wlNote' || f === 'wlPriority') delete e[f]; else e[f] = f === 'seen' || f === 'watchlist' ? false : null; } else e[f] = copy[f]; }
+  for (const f of UNDO_FIELDS) { if (copy[f] === null || copy[f] === undefined) { if (f === 'wlNote' || f === 'wlPriority' || f === 'fav') delete e[f]; else e[f] = f === 'seen' || f === 'watchlist' ? false : null; } else e[f] = copy[f]; }
   touch(e);
   save();
 }
@@ -581,6 +605,7 @@ export function counts(today = new Date()) {
   }
   return {
     moviesSeen: watched.size,
+    favourites: Object.values(state.library).filter((e) => e.fav).length,
     diaryEntries: state.watches.length,
     thisYear: movieWatches.filter((w) => (w.date || '').startsWith(year)).length,
     episodesThisYear: tvWatches.filter((w) => (w.date || '').startsWith(year)).reduce((n, w) => n + rangeSize(w.eps), 0),

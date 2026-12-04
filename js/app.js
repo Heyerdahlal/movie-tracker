@@ -24,6 +24,7 @@ import * as order from './order.js';
 import * as match from './match.js';
 import * as streams from './streams.js';
 import * as offline from './offline.js';
+import * as favs from './favs.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow, trailerButton } from './ui.js';
 
 
@@ -37,11 +38,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   const restoreScroll = nav.beforeRoute(name);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -429,6 +430,7 @@ function movie(view, id) {
         <button type="button" class="btn primary" id="logBtn">${ws.length || e.seen ? 'Log a rewatch' : 'Log a watch'}</button>
         <button type="button" class="btn ${watched ? 'on' : ''}" id="seenBtn" aria-pressed="${watched}">${watched ? (ws.length ? `✓ Watched ${ws.length}×` : '✓ Seen') : 'Seen it'}</button>
         <button type="button" class="btn ${e.watchlist ? 'on' : ''}" id="wlBtn" aria-pressed="${!!e.watchlist}">${e.watchlist ? '✓ Watchlist' : '+ Watchlist'}</button>
+        ${favs.button(String(id))}
       </div>
       ${watchnote.panel(String(id))}
       ${lists.listChips(String(id))}
@@ -437,6 +439,7 @@ function movie(view, id) {
     const keep = () => { if (m && m.fetchedAt) db.saveMovie(m); }; // store details with the library entry
     lists.bindListChips(box, String(id), keep);
     watchnote.bind(box, String(id), keep);
+    favs.bind(box, String(id), keep);
     bindStars(box, () => db.score(db.getEntry(id)?.rating), (r) => {
       keep();
       const before = db.captureEntry(id);
@@ -648,6 +651,7 @@ function show(view, id, params) {
         <button type="button" class="btn ${p.next ? '' : 'primary'}" id="logEpsBtn">Log episodes…</button>
         <button type="button" class="btn ${p.finished ? 'on' : ''}" id="allBtn" aria-pressed="${p.finished}">${p.finished ? '✓ Seen it all' : 'Seen it all'}</button>
         <button type="button" class="btn ${e.watchlist ? 'on' : ''}" id="wlBtn" aria-pressed="${!!e.watchlist}">${e.watchlist ? '✓ Watchlist' : '+ Watchlist'}</button>
+        ${favs.button(key)}
         ${p.started && !p.finished && !dropped ? '<button type="button" class="btn" id="dropBtn">Stop watching</button>' : ''}
       </div>
       ${watchnote.panel(key)}
@@ -655,6 +659,7 @@ function show(view, id, params) {
       <p class="muted small">${p.next && !dropped ? `“Watched” puts the next episode in your diary for today. ` : ''}“Seen it all” counts every aired episode without a date.${p.started && !p.finished && !dropped ? ' “Stop watching” drops the show: it leaves Continue watching and alerts, and your episodes still count.' : ''}</p>`;
     lists.bindListChips(box, key, keep);
     watchnote.bind(box, key, keep);
+    favs.bind(box, key, keep);
     bindStars(box, () => db.score(db.getEntry(key)?.rating), (r) => {
       keep();
       const before = db.captureEntry(key);
@@ -1025,7 +1030,7 @@ function posterGrid(ids, { showRating = false, progress = false, providers = nul
     const e = s.library[id] || {};
     const tv = db.isTv(id);
     const p = tv && progress ? db.showProgress(id) : null;
-    return `<li><a href="${linkFor(id)}" title="${esc(m.title)} ${esc(m.year)}">${poster(m.posterPath, m.title)}
+    return `<li><a href="${linkFor(id)}" title="${esc(m.title)} ${esc(m.year)}">${poster(m.posterPath, m.title)}${favs.mark(id)}
       ${p ? `<span class="bar" aria-label="${p.done} of ${p.total} episodes"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 0}%"></i></span><span class="grid-meta small muted">${p.finished ? '✓ ' : ''}${p.done}/${p.total}${e.rating ? ' · ' + stars(db.score(e.rating), { size: 'sm' }) : ''}</span>` : ''}
       ${!p && showRating ? `<span class="grid-meta">${e.rating ? stars(db.score(e.rating), { size: 'sm' }) : ''}</span>` : ''}
       ${!p && tv && !showRating ? '<span class="grid-meta"><span class="tag tv">TV</span></span>' : ''}
@@ -1041,18 +1046,19 @@ const SORTS = {
   year: 'Release year',
 };
 
-const TABS = { films: 'Films', shows: 'Shows', watchlist: 'Watchlist', lists: 'Lists', collections: 'Collections' };
+const TABS = { films: 'Films', shows: 'Shows', favs: '♥ Favourites', watchlist: 'Watchlist', lists: 'Lists', collections: 'Collections' };
 
 function library(view, tab, params) {
   tab = TABS[tab] ? tab : 'films';
   let sort = params?.get('sort') || 'recent';
   let provs = null, provsLoading = false, svc = '';
+  let favKind = params?.get('kind') || '', favSort = params?.get('sort') || 'added';
   const render = () => {
     let extra = null;
     const s = db.getState();
     const c = db.counts();
     const tabs = `<div class="tabs" role="tablist">${Object.entries(TABS).map(([k, v]) => {
-      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : k === 'watchlist' ? c.watchlist : k === 'lists' ? db.allLists().length : browseUi.collectionCount();
+      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : k === 'watchlist' ? c.watchlist : k === 'favs' ? c.favourites : k === 'lists' ? db.allLists().length : browseUi.collectionCount();
       return `<a role="tab" href="#/library/${k}" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}">${v}${n ? ` <span class="count">${n.toLocaleString()}</span>` : ''}</a>`;
     }).join('')}</div>`;
     const title = (id) => (s.movies[id]?.title || '').toLowerCase();
@@ -1089,6 +1095,9 @@ function library(view, tab, params) {
         ${done.length ? `<section><h2>Finished <span class="count">${done.length}</span></h2>${posterGrid(done.map((x) => x.key), { progress: true })}</section>` : ''}
         ${dropped.length ? `<section><h2>Dropped <span class="count">${dropped.length}</span></h2><p class="muted small">Shows you stopped watching. Their episodes still count. Open one to pick it back up.</p>${posterGrid(dropped.map((x) => x.key), { progress: true })}</section>` : ''}
         ${!all.length ? '<section class="empty-hero"><p>Shows you start or finish land here. Search for one, then tap <b>Seen all</b>, tick episodes, or use <b>+1 episode</b> as you go.</p></section>' : ''}`;
+    } else if (tab === 'favs') {
+      const r = favs.libraryBody({ kind: favKind, sort: favSort });
+      body = r.html;
     } else if (tab === 'lists') {
       extra = lists.listsBody();
       body = extra.html;
@@ -1122,6 +1131,9 @@ function library(view, tab, params) {
     }
     app.innerHTML = `<h1>Library</h1>${tabs}${body}`;
     extra?.bind?.(app, render);
+    app.querySelectorAll('[data-fav-kind]').forEach((b) => (b.onclick = () => { favKind = b.dataset.favKind; render(); }));
+    const favSel = app.querySelector('#favSort');
+    if (favSel) favSel.onchange = (e) => { favSort = e.target.value; render(); };
     app.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { svc = b.dataset.svc; render(); }));
     const sortSel = app.querySelector('#sort');
     if (sortSel) sortSel.onchange = (e) => { sort = e.target.value; history.replaceState(null, '', `#/library/films?sort=${sort}`); render(); };
@@ -1291,6 +1303,8 @@ function statsView(view, _, params) {
       </section>
 
       ${goalPanel(r.all ? String(new Date().getFullYear()) : period)}
+
+      ${r.all ? favs.statsPanel() : ''}
 
       ${contextPanel(r)}
 

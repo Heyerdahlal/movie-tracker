@@ -207,10 +207,11 @@ export const BADGES = [
   { id: 'fresh', group: 'Habits', emoji: '🆕', name: 'Opening Week', what: 'films watched within 45 days of release', tiers: [3, 10, 25, 50, 100, 200], dated: true, value: (f) => f.fresh },
   { id: 'company', group: 'Habits', emoji: '👯', name: 'Watch Party', what: 'watches with someone', tiers: [5, 25, 75, 150, 300, 500], dated: true, value: (f) => f.company },
   { id: 'rewatch', group: 'Habits', emoji: '🔁', name: 'Again!', what: 'rewatches', tiers: [10, 50, 150, 300, 500, 800], value: (f) => f.rewatches },
-  { id: 'comfort', group: 'Habits', emoji: '🧸', name: 'Comfort Film', what: 'views of one favourite film', tiers: [3, 5, 10, 15, 25, 50], value: (f) => f.mostViews },
+  { id: 'comfort', group: 'Habits', emoji: '🧸', name: 'Comfort Film', what: 'views of your most-watched film', tiers: [3, 5, 10, 15, 25, 50], value: (f) => f.mostViews },
 
   // Collecting
   { id: 'completionist', group: 'Collecting', emoji: '🏆', name: 'Completionist', what: 'collections completed', tiers: [1, 5, 15, 30, 50, 80], value: (f) => f.completed },
+  { id: 'hearts', group: 'Collecting', emoji: '💗', name: 'Close to My Heart', what: 'films and shows marked as a favourite', tiers: [5, 10, 25, 50, 100, 200], value: (f) => f.c.favourites || 0 },
   { id: 'auteur', group: 'Collecting', emoji: '🎬', name: 'Auteur Hunter', what: 'directors with 5+ films seen', tiers: [1, 5, 15, 30, 50, 75], value: (f) => f.auteurs },
 ];
 
