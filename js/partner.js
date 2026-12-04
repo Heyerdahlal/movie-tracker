@@ -254,7 +254,6 @@ export function togetherView(view, tab, params) {
       body = `<div class="filter-row">${Object.entries(chips).map(([k, v]) => `<a class="chip ${filter === k ? 'sel' : ''}" href="#/together/watchlist${k ? '?f=' + k : ''}">${v}</a>`).join('')}</div>
         ${keys.length ? grid(keys, (k) => (me.seen.has(k) ? '<span class="tag">You’ve seen it</span>' : me.wlSet.has(k) ? '<span class="tag wl">On yours</span>' : '')) : `<section class="empty-hero"><p>Nothing here.</p></section>`}`;
     } else if (tab === 'seen') {
-      if (!['both', 'them', 'me'].includes(filter)) filter = 'them';
       const theirs = [...them.seen], mine = [...me.seen];
       const sets = { them: theirs, both: theirs.filter((k) => me.seen.has(k)), only: theirs.filter((k) => !me.seen.has(k)), me: mine.filter((k) => !them.seen.has(k)) };
       const labels = { them: `All ${who} has seen`, both: 'Both', only: `Only ${who}`, me: 'Only you' };
