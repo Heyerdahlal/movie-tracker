@@ -593,9 +593,9 @@ function couplesBadges(f) {
   const tookUp = (recs, answers, state) => recs.filter((r) => ['added', 'seen'].includes(recStatus(r, answers, state).k)).length;
   const recsTaken = tookUp(sentRecs(), theirCouple('answers'), theirs()) + tookUp(receivedRecs(), db.getCouple('answers'), db.getState());
   let pairColl = 0;
-  for (const c of browseUi.liveTracked()) {
+  for (const c of browseUi.completedCollections()) {
     const cache = browseUi.collCache(c.id);
-    if (cache?.keys?.length && cache.keys.every((k) => me.seen.has(k) && them.seen.has(k))) pairColl++;
+    if (cache?.keys?.length && cache.keys.every((k) => them.seen.has(k))) pairColl++;
   }
   const bestYear = Math.max(0, ...f.byYear.values());
   const defs = [
@@ -608,7 +608,7 @@ function couplesBadges(f) {
     { id: 'c-shows', emoji: '🏁', name: 'Finish Line', what: 'shows you have both finished', tiers: [3, 10, 25, 50, 100, 175], value: bothFinished },
     { id: 'c-agree', emoji: '🎯', name: 'Same Page', what: 'titles you rated within 1 point', tiers: [10, 50, 150, 300, 600, 1000], value: close },
     { id: 'c-recs', emoji: '💌', name: 'Matchmaker', what: 'recommendations taken up', tiers: [1, 5, 15, 40, 80, 150], value: recsTaken },
-    { id: 'c-coll', emoji: '🏆', name: 'Pair Collectors', what: 'of your tracked collections finished by both', tiers: [1, 3, 8, 15, 25, 40], value: pairColl },
+    { id: 'c-coll', emoji: '🏆', name: 'Pair Collectors', what: 'collections finished by both', tiers: [1, 3, 8, 15, 25, 40], value: pairColl },
   ];
   return defs.map((b) => {
     let tier = -1;

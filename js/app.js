@@ -1052,7 +1052,7 @@ function library(view, tab, params) {
     const s = db.getState();
     const c = db.counts();
     const tabs = `<div class="tabs" role="tablist">${Object.entries(TABS).map(([k, v]) => {
-      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : k === 'watchlist' ? c.watchlist : k === 'lists' ? db.allLists().length : browseUi.liveTracked().length;
+      const n = k === 'films' ? c.moviesSeen : k === 'shows' ? c.showsStarted : k === 'watchlist' ? c.watchlist : k === 'lists' ? db.allLists().length : browseUi.collectionCount();
       return `<a role="tab" href="#/library/${k}" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}">${v}${n ? ` <span class="count">${n.toLocaleString()}</span>` : ''}</a>`;
     }).join('')}</div>`;
     const title = (id) => (s.movies[id]?.title || '').toLowerCase();
@@ -1609,6 +1609,13 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 db.onChange(() => alerts.badge());
 alerts.badge();
 badges.start();
+// Collections finished without being tracked are found in the background.
+browseUi.onCollectionsFound((found) => {
+  if (found.length) toast(found.length === 1 ? `🏁 Collection complete: ${found[0].name}` : `🏁 ${found.length} collections complete, see Library → Collections`);
+  if (['library', 'badges', 'together', 'home', 'theme'].includes(current?.name)) current?.refresh?.();
+  if (found.length) badges.start();
+});
+setTimeout(() => browseUi.scanCollections(), 4000);
 offline.start();
 setTimeout(() => streams.check(), 4000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') streams.check(); });

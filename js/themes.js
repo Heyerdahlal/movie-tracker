@@ -284,6 +284,6 @@ export function themeCard(t, pr) {
   return `<a class="theme-card ${tracked ? 'tracked' : ''}" href="#/theme/${t.id}">
     <span class="theme-emoji" aria-hidden="true">${t.emoji}</span>
     <span class="theme-name">${esc(t.name)}</span>
-    <span class="muted small">${tracked ? '✓ Tracking' : ''}${tracked && pct != null ? ' · ' : ''}${pct != null ? `${pr.seen}/${pr.total}` : ''}</span>
+    <span class="muted small">${pr && pr.total && pr.seen >= pr.total ? `🏁 Complete · ${pr.total}` : `${tracked ? '✓ Tracking' : ''}${tracked && pct != null ? ' · ' : ''}${pct != null ? `${pr.seen}/${pr.total}` : ''}`}</span>
   </a>`;
 }
