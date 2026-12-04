@@ -105,6 +105,26 @@ Each movie you touch gets a snapshot of its TMDB details (runtime, genres,
 directors, cast, country, language, IMDb id) so version 2 stats and imports
 have what they need, even offline.
 
+## Shared viewing (two people)
+
+Settings → Shared viewing gives one other person their own Reel Log, connected
+to yours (`js/partner.js`). Each of you logs your own watches in your own
+private repository; each can see the other's seen list, watchlist, ratings and
+diary on **You & them** (`#/together`) and on every movie and show page.
+
+- Their log lives in a second private repository in your GitHub account
+  (`movie-tracker-data-<name>`), so they need no GitHub account.
+- Their sync code can read and write only that repository. A second,
+  shared reading code is **Read-only** on both repositories. The app checks
+  both before making the invite: the reading code must fail to write, and
+  their code must not reach your log.
+- The invite link (`#/join/RL1.…`) carries their sync code. Opening it on
+  their phone starts their log; their TMDB key and the link back to your log
+  come from `settings.json`, which the app writes into their repository.
+- On iPhone the Home Screen app has its own storage, separate from Safari, so
+  the join page asks to add it to the Home Screen first and paste the code
+  there.
+
 ## TMDB key
 
 Create a free account at themoviedb.org, then copy the API Read Access Token

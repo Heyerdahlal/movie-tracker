@@ -10,6 +10,7 @@ import * as alerts from './alerts.js';
 import * as themes from './themes.js';
 import * as badges from './badges.js';
 import * as people from './people.js';
+import * as partner from './partner.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow } from './ui.js';
 
 
@@ -23,11 +24,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   window.scrollTo(0, 0);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, foryou: people.forYouView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -106,7 +107,8 @@ function home(view) {
     const year = String(new Date().getFullYear());
     const empty = db.watchedIds().size === 0 && wl.length === 0 && db.showIds().size === 0;
     app.innerHTML = `
-      ${sync.isOn() ? '' : `<div class="banner">Your log is only saved on this device right now. <a href="#/settings">Turn on sync</a> so it's safe and follows you to any phone or computer.</div>`}
+      ${sync.isOn() ? '' : `<div class="banner">Your log is only saved on this device right now. <a href="#/settings">Turn on sync</a> so it's safe and follows you to any phone or computer.${empty ? '' : ' Got an invite code? Paste it in Settings.'}</div>`}
+      ${!sync.isOn() && empty ? `<section class="panel">${partner.joinForm()}</section>` : ''}
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
       <form class="searchbar" id="homeSearch" role="search">
         <input type="search" name="q" placeholder="Search movies and shows" aria-label="Search movies and shows" autocomplete="off">
@@ -121,6 +123,7 @@ function home(view) {
         <a href="#/browse"><b>Catch up</b><span>Tap through the biggest films and shows</span></a>
         <a href="#/browse?l=studio"><b>Studios</b><span>Everything from Disney, Pixar, Ghibli…</span></a>
         <a href="#/library/collections"><b>Collections</b><span>Franchises, themes, top lists</span></a>
+        ${partner.homeLink()}
         <a href="#/badges"><b>Badges</b><span>${badges.summaryLine()}</span></a>
         <a href="#/library/lists"><b>Lists</b><span>${db.allLists().length ? plural(db.allLists().length, 'list') : 'Favourites and more'}</span></a>
         ${db.getGoal(year) ? '' : `<button type="button" data-goal="${year}"><b>Set a ${year} goal</b><span>Like 100 films this year</span></button>`}
@@ -164,6 +167,7 @@ function home(view) {
       toast(`Hidden until more of ${a.show.title} airs`, () => db.dismissAlert(a.key, prev || ''));
     }));
     bindGoals(app);
+    partner.bindJoinForm(app, () => route());
     app.querySelector('#homeSearch').addEventListener('submit', (e) => {
       e.preventDefault();
       const q = new FormData(e.target).get('q').trim();
@@ -330,6 +334,7 @@ function castList(cast) {
 }
 
 function movie(view, id) {
+  view.partnerKey = String(id);
   let m = db.getMovie(id);
   const shell = () => {
     if (!m) { app.innerHTML = '<p class="muted center">Loading…</p>'; return; }
@@ -346,6 +351,7 @@ function movie(view, id) {
           </div>
         </div>
         <section class="panel" id="status"></section>
+        ${partner.titlePanel(String(id))}
         <section class="panel" id="history"></section>
         ${m.collection ? `<a class="coll-link" href="#/collection/${m.collection.id}" id="collLink">Part of <b>${esc(m.collection.name)}</b> <span class="muted"></span> →</a>` : ''}
         <section class="panel" id="providers" hidden></section>
@@ -508,6 +514,7 @@ const setTapMode = (v) => { try { localStorage.setItem(tapModeKey, v); } catch {
 
 function show(view, id, params) {
   const key = db.showKey(id);
+  view.partnerKey = key;
   let m = db.getShow(key);
   let seasonN = params?.has('s') ? Number(params.get('s')) : null;
   const seasonData = {}; // n -> details from TMDB (episode names, air dates)
@@ -537,6 +544,7 @@ function show(view, id, params) {
         </div>
         <div id="alertBox"></div>
         <section class="panel" id="status"></section>
+        ${partner.titlePanel(key)}
         <section class="panel" id="seasons"></section>
         <section class="panel" id="history"></section>
         <section class="panel" id="providers" hidden></section>
@@ -1362,6 +1370,8 @@ function settings(view) {
       </section>` : `
       <section class="panel">
         <h2>Sync <span class="pill off">Off</span></h2>
+        ${partner.joinForm()}
+        <h3 class="small">Or set up your own storage</h3>
         <p class="small">Right now your log lives only in this browser. Turn on sync and it is saved to a private space in your own GitHub account, automatically, and is the same on every phone and computer you use. A new phone just needs the same code pasted in.</p>
         <ol class="steps small">
           <li><b>Create the storage.</b> Open <a href="https://github.com/new?name=movie-tracker-data&visibility=private" target="_blank" rel="noopener">github.com/new</a>, name it <code>movie-tracker-data</code>, choose <b>Private</b>, and press <b>Create repository</b>.</li>
@@ -1376,6 +1386,7 @@ function settings(view) {
       </section>`;
     app.innerHTML = `<h1>Settings</h1>
       ${syncPanel}
+      ${partner.settingsPanel()}
       <section class="panel">
         <h2>TMDB key</h2>
         <p class="small">Movie and show search uses The Movie Database, which is free for personal use. Create an account at <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a>, then copy the <b>API Read Access Token</b> (or API Key) from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Settings → API</a> and paste it here. ${sync.isOn() ? 'Sync is on, so it is also saved in your private storage repository and your other devices get it automatically.' : "It's stored only on this device until you turn on sync. Then it is saved with your log, and other devices get it automatically."}</p>
@@ -1401,6 +1412,8 @@ function settings(view) {
         </div>
       </section>
       <p class="muted small center">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
+    partner.bindJoinForm(app, () => render());
+    partner.bindSettingsPanel(app, () => render());
     app.querySelector('#region').onchange = (e) => { tmdb.setRegion(e.target.value); toast(`Showing streaming in ${browseUi.regionName(e.target.value)}`); };
     const syncForm = app.querySelector('#syncForm');
     if (syncForm) syncForm.addEventListener('submit', async (e) => {
@@ -1491,6 +1504,16 @@ sync.onSettings(() => {
 await db.load();
 route();
 sync.start();
+partner.start();
+
+// The other person's log arrived or changed: redraw where it shows.
+partner.onUpdate(() => {
+  if (!current) return;
+  if (current.partner || current.name === 'home') current.refresh?.();
+  else if (current.partnerKey) { const el = app.querySelector('#partnerLine'); if (el) el.outerHTML = partner.titlePanel(current.partnerKey); }
+  else if (current.name === 'settings' && !app.querySelector('#inviteForm')) route();
+});
+sync.onPartner(() => { if (current?.name === 'settings' && !app.querySelector('#inviteForm')) route(); });
 
 // Check your shows for new seasons and episodes now and then, and when the app comes back into view.
 alerts.onUpdate(() => { if (current?.name === 'home' || current?.name === 'library' || current?.name === 'show') current?.refresh?.(); });

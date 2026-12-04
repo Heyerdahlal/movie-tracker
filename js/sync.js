@@ -132,9 +132,62 @@ async function push() {
 const settingsListeners = new Set();
 export function onSettings(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn); }
 
-// Make the TMDB key the same here and in the cloud. The most recently saved
-// key wins. A key saved before syncing existed has no date: it is uploaded
-// when the cloud has none, and replaced when the cloud has a dated one.
+// ---- Shared viewing (a partner) ----------------------------------------------
+// { name, repo, token }: whose log to show next to yours, where it lives, and a
+// read-only code for it. Saved on this device and, with sync on, in your
+// settings.json so all your devices have it. Newest saved wins, like the TMDB key.
+
+export function getPartner() {
+  try { const p = JSON.parse(ls.get('partner') || 'null'); return p && p.repo && p.token ? p : null; } catch { return null; }
+}
+export const getPartnerAt = () => ls.get('partnerAt');
+function storePartner(p, at) { ls.set('partner', p ? JSON.stringify({ name: p.name || '', repo: p.repo, token: p.token }) : ''); ls.set('partnerAt', at || ''); }
+const partnerListeners = new Set();
+export function onPartner(fn) { partnerListeners.add(fn); return () => partnerListeners.delete(fn); }
+export function setPartner(p) {
+  storePartner(p, new Date().toISOString());
+  partnerListeners.forEach((fn) => fn(getPartner()));
+  syncNow();
+}
+
+// Read a file from any repository with any code. Returns { status, text, sha }.
+export async function readFile(repo, path, token) {
+  const res = await gh(`/repos/${repo}/contents/${path}`, { token });
+  if (!res.ok) return { status: res.status, text: null, sha: null };
+  const meta = await res.json();
+  if (meta.content && meta.encoding === 'base64') return { status: 200, text: fromBase64(meta.content), sha: meta.sha };
+  const raw = await gh(`/repos/${repo}/contents/${path}`, { token, raw: true });
+  return raw.ok ? { status: 200, text: await raw.text(), sha: meta.sha } : { status: raw.status, text: null, sha: null };
+}
+
+export async function writeFile(repo, path, token, text, message, sha = null) {
+  return gh(`/repos/${repo}/contents/${path}`, { token, method: 'PUT', body: { message, content: toBase64(text), ...(sha ? { sha } : {}) } });
+}
+
+export async function deleteFile(repo, path, token, sha, message) {
+  return gh(`/repos/${repo}/contents/${path}`, { token, method: 'DELETE', body: { message, sha } });
+}
+
+export async function repoInfo(repo, token) {
+  const res = await gh(`/repos/${repo}`, { token });
+  return res.ok ? res.json() : null;
+}
+
+export async function whoAmI(token) {
+  const res = await gh('/user', { token });
+  return res.ok ? res.json() : null;
+}
+
+// Which side is newer: 'same', 'remote' or 'local'. A value saved before
+// syncing existed has no date: it is uploaded when the cloud has none, and
+// replaced when the cloud has a dated one.
+function newer(local, localAt, remote, remoteAt) {
+  if (local === remote && (localAt === remoteAt || !remoteAt)) return 'same';
+  const remoteWins = remoteAt ? remoteAt > localAt || (!localAt && !!remote) : !local;
+  return remoteWins ? 'remote' : 'local';
+}
+
+// Make the TMDB key and the partner link the same here and in the cloud.
 async function syncSettings() {
   const path = `/repos/${repoName()}/contents/${SETTINGS_FILE}`;
   const res = await gh(path);
@@ -146,28 +199,48 @@ async function syncSettings() {
     try { remote = JSON.parse(fromBase64(meta.content || '')) || {}; } catch { remote = {}; }
   } else if (res.status !== 404) throw explain(res);
 
-  const localKey = tmdb.getKey();
-  const localAt = tmdb.getKeyAt();
-  const remoteKey = typeof remote.tmdbKey === 'string' ? remote.tmdbKey : '';
-  const remoteAt = typeof remote.tmdbKeyAt === 'string' ? remote.tmdbKeyAt : '';
-  if (localKey === remoteKey && (localAt === remoteAt || !remoteAt)) return;
+  const body = { ...remote, app: 'reel-log' };
+  const after = [];
+  const notes = [];
 
-  const remoteWins = remoteAt ? remoteAt > localAt || (!localAt && !!remoteKey) : !localKey;
-  if (remoteWins) {
+  const localKey = tmdb.getKey();
+  const remoteKey = typeof remote.tmdbKey === 'string' ? remote.tmdbKey : '';
+  const remoteKeyAt = typeof remote.tmdbKeyAt === 'string' ? remote.tmdbKeyAt : '';
+  const k = newer(localKey, tmdb.getKeyAt(), remoteKey, remoteKeyAt);
+  if (k === 'remote') {
     const changed = localKey !== remoteKey;
-    tmdb.setKeyFromSync(remoteKey, remoteAt);
+    tmdb.setKeyFromSync(remoteKey, remoteKeyAt);
     if (changed && remoteKey) settingsListeners.forEach((fn) => fn({ tmdbKey: true }));
-    return;
+  } else if (k === 'local') {
+    const at = tmdb.getKeyAt() || new Date().toISOString();
+    Object.assign(body, { tmdbKey: localKey, tmdbKeyAt: at });
+    after.push(() => tmdb.stampKey(at));
+    notes.push(localKey ? 'Save TMDB key' : 'Remove TMDB key');
   }
-  const at = localAt || new Date().toISOString();
-  const body = { ...remote, app: 'reel-log', tmdbKey: localKey, tmdbKeyAt: at };
+
+  const localP = getPartner();
+  const remoteP = remote.partner && remote.partner.repo && remote.partner.token ? remote.partner : null;
+  const remotePAt = typeof remote.partnerAt === 'string' ? remote.partnerAt : '';
+  const text = (p) => (p ? JSON.stringify({ name: p.name || '', repo: p.repo, token: p.token }) : '');
+  const pk = newer(text(localP), getPartnerAt(), text(remoteP), remotePAt);
+  if (pk === 'remote') {
+    storePartner(remoteP, remotePAt);
+    partnerListeners.forEach((fn) => fn(getPartner()));
+  } else if (pk === 'local') {
+    const at = getPartnerAt() || new Date().toISOString();
+    Object.assign(body, { partner: localP ? JSON.parse(text(localP)) : null, partnerAt: at });
+    after.push(() => { if (!getPartnerAt()) storePartner(localP, at); });
+    notes.push(localP ? 'Save shared viewing' : 'Stop shared viewing');
+  }
+
+  if (!notes.length) return;
   const put = await gh(path, {
     method: 'PUT',
-    body: { message: localKey ? 'Save TMDB key' : 'Remove TMDB key', content: toBase64(JSON.stringify(body, null, 2)), ...(fileSha ? { sha: fileSha } : {}) },
+    body: { message: notes.join(', '), content: toBase64(JSON.stringify(body, null, 2)), ...(fileSha ? { sha: fileSha } : {}) },
   });
   if (put.status === 409 || put.status === 422) return; // another device wrote first; next sync sorts it out
   if (!put.ok) throw explain(put);
-  tmdb.stampKey(at);
+  after.forEach((fn) => fn());
 }
 
 let running = null;

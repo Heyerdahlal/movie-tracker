@@ -128,6 +128,20 @@ export function flush() {
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function getState() { return state; }
 
+// Run read-only helpers (counts, showProgress, watchedIds...) against someone
+// else's log, such as a partner's. Synchronous, so nothing else sees the swap.
+// fn must only read: anything that saves would write their log into yours.
+export function withState(other, fn) {
+  const prev = state;
+  state = migrate(other || {});
+  try { return fn(); } finally { state = prev; }
+}
+
+// Extra things this device keeps next to the log, like a cached copy of a
+// partner's log. Never synced.
+export const stash = (key, value) => idb('readwrite', (s) => s.put(value, key)).catch(() => {});
+export const unstash = (key) => idb('readonly', (s) => s.get(key)).catch(() => null);
+
 function uid() {
   return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 }
