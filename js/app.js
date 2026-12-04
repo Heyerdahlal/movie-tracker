@@ -12,6 +12,11 @@ import * as badges from './badges.js';
 import * as people from './people.js';
 import * as partner from './partner.js';
 import * as couple from './couple.js';
+import * as nav from './nav.js';
+import * as recs from './recs.js';
+import * as tonight from './tonight.js';
+import * as timeStats from './time.js';
+import * as exporter from './export.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow } from './ui.js';
 
 
@@ -25,15 +30,16 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
-  window.scrollTo(0, 0);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView };
+  const restoreScroll = nav.beforeRoute(name);
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
   view(current, parts[1], params);
+  restoreScroll();
 }
 
 db.onChange(() => current?.refresh?.());
@@ -121,6 +127,12 @@ function home(view) {
       ${couple.homeSection()}
       ${statTiles()}
       ${goalPanel(year, { compact: true })}
+      <nav class="quick" aria-label="What to watch">
+        <a href="#/tonight"><b>Tonight</b><span>One pick for your time and mood</span></a>
+        <a href="#/recs"><b>Recommended</b><span>Based on your top ratings</span></a>
+        <a href="#/calendar"><b>Coming soon</b><span>New films from people you follow</span></a>
+        <a href="#/rewatch"><b>Rewatch</b><span>Favourites you haven't seen in years</span></a>
+      </nav>
       <nav class="quick" aria-label="More ways to log">
         <a href="#/browse"><b>Catch up</b><span>Tap through the biggest films and shows</span></a>
         <a href="#/browse?l=studio"><b>Studios</b><span>Everything from Disney, Pixar, Ghibli…</span></a>
@@ -153,6 +165,7 @@ function home(view) {
         <div class="section-head"><h2>Coming up</h2></div>
         <div class="row-scroll">${soon.map((x) => `<a class="mini" href="${linkFor(x.key)}">${poster(x.show.posterPath, x.show.title)}<span class="mini-meta"><span class="cw-next">${x.premiere ? `Season ${x.season}` : epLabel(x.season, String(x.episode))}</span><span class="muted">${fmtDate(x.date)}</span></span></a>`).join('')}</div>
       </section>` : ''}
+      ${tonight.homeRewatch()}
       ${wl.length ? `<section>
         <div class="section-head"><h2>Up next</h2><a href="#/watchlist">Watchlist</a></div>
         <div class="row-scroll">${wl.map((id) => {
@@ -1028,6 +1041,7 @@ function library(view, tab, params) {
           <button type="button" class="chip ${!svc ? 'sel' : ''}" data-svc="">All ${ids.length}</button>
           ${[...svcCount].sort((a, b) => b[1] - a[1]).map(([n, k]) => `<button type="button" class="chip ${svc === n ? 'sel' : ''}" data-svc="${esc(n)}">${esc(n)} ${k}</button>`).join('')}
         </div>` : tmdb.hasKey() && !provs ? '<p class="muted small">Checking where these stream…</p>' : ''}
+        ${timeStats.watchlistLine()}
         ${posterGrid(shownIds, { providers: provs })}
         ${provs ? `<p class="muted small">Streaming in ${esc(browseUi.regionName(tmdb.getRegion()))}, from JustWatch.</p>` : ''}` : '<section class="empty-hero"><p>Nothing here. Empty watchlist, goal reached! Tap <b>+ Watchlist</b> on anything you want to see.</p></section>';
       if (ids.length && !provs && !provsLoading && tmdb.hasKey()) {
@@ -1179,6 +1193,8 @@ function statsView(view, _, params) {
           <div class="split-labels"><span><i class="sw movie"></i>Movies ${hoursText(t.movieMinutes)} · ${split}%</span><span><i class="sw tv"></i>Shows ${hoursText(t.tvMinutes)} · ${100 - split}%</span></div>
         </div>
       </section>
+
+      ${r.all ? timeStats.timePanel(t.minutes) : ''}
 
       ${r.all ? `<section class="panel"><h2>Next milestones</h2>
         ${milestoneRow(c.moviesSeen, 'movies')}
@@ -1404,11 +1420,13 @@ function settings(view) {
         <select id="region" aria-label="Streaming country">${['NO', 'SE', 'DK', 'FI', 'GB', 'US', 'DE', 'NL', 'FR', 'ES', 'JP', 'KR'].map((r) => `<option value="${r}" ${tmdb.getRegion() === r ? 'selected' : ''}>${esc(browseUi.regionName(r))}</option>`).join('')}</select>
       </section>
       <section class="panel">
-        <h2>Backup file</h2>
-        <p class="small">An extra copy for your own peace of mind. Download saves your whole log as one file. Restore adds everything from a file back into your log.</p>
+        <h2>Download a copy</h2>
+        <p class="small">An extra copy for your own peace of mind. <b>Backup file</b> saves your whole log as one file that Restore can read back. The two spreadsheets open in Excel, Numbers or Google Sheets: one row per film or show, and one row per diary entry. None of them include your TMDB key or sync codes.</p>
         <p class="small muted">${plural(c.moviesSeen, 'movie')} seen · ${plural(c.episodesSeen, 'episode')} seen · ${plural(c.diaryEntries, 'diary entry', 'diary entries')} · ${plural(c.watchlist, 'title')} on watchlist</p>
         <div class="row">
-          <button class="btn" id="exportBtn" type="button">Download backup</button>
+          <button class="btn" id="exportBtn" type="button">Backup file</button>
+          <button class="btn" id="csvTitles" type="button">Spreadsheet of titles</button>
+          <button class="btn" id="csvDiary" type="button">Spreadsheet of diary</button>
           <label class="btn" for="importFile">Restore from backup</label>
           <input type="file" id="importFile" accept="application/json,.json" hidden>
         </div>
@@ -1451,16 +1469,9 @@ function settings(view) {
       try { await tmdb.search('Alien'); status.textContent = `✓ Key works. You can search now.${sync.isOn() ? ' Your other devices will get it through sync.' : ''}`; alerts.refresh(); }
       catch (err) { status.textContent = err.message === 'BAD_KEY' ? 'TMDB rejected that key. Check you copied all of it.' : 'Saved, but TMDB could not be reached to check it.'; }
     });
-    app.querySelector('#exportBtn').onclick = () => {
-      const blob = new Blob([db.exportJson()], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `reel-log-backup-${todayStr()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    };
+    app.querySelector('#exportBtn').onclick = exporter.downloadBackup;
+    app.querySelector('#csvTitles').onclick = exporter.downloadTitles;
+    app.querySelector('#csvDiary').onclick = exporter.downloadDiary;
     app.querySelector('#importFile').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
