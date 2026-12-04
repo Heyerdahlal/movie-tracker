@@ -18,6 +18,7 @@
 import * as db from './db.js';
 import * as sync from './sync.js';
 import * as tmdb from './tmdb.js';
+import * as couple from './couple.js';
 import { app, esc, fmtDate, plural, epLabel, linkFor, poster, stars, toast } from './ui.js';
 
 const LOG_FILE = 'reel-log.json';
@@ -30,6 +31,7 @@ let fetchedAt = '';   // when it was last read from GitHub
 let problem = '';     // why the last read failed, if it did
 let loading = null;
 let cachedFor = '';   // repo the cached copy belongs to
+let theirSettings = null; // their settings.json, for the name they know you by
 const listeners = new Set();
 
 export const get = () => sync.getPartner();
@@ -38,6 +40,13 @@ export const name = () => get()?.name || 'Partner';
 export const log = () => data;
 export const lastRead = () => fetchedAt;
 export const error = () => problem;
+// The name the other person uses for you (what they tick under "With" when you
+// watch together): from the link on their side, else the name you gave yourself.
+export function selfName() {
+  const n = theirSettings?.partner?.name;
+  if (n) return n;
+  try { return localStorage.getItem('myName') || ''; } catch { return ''; }
+}
 export function onUpdate(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 const tell = () => listeners.forEach((fn) => fn());
 
@@ -64,10 +73,14 @@ export async function refresh() {
         if (!db.isValid(parsed)) throw new Error(`${name()}'s log is not in the expected format.`);
         data = parsed;
       }
+      try {
+        const st = await sync.readFile(p.repo, SETTINGS_FILE, p.token);
+        if (st.text) { const j = JSON.parse(st.text); theirSettings = { partner: j?.partner?.name ? { name: j.partner.name } : null }; }
+      } catch { /* the name is a nice-to-have */ }
       fetchedAt = new Date().toISOString();
       problem = '';
       cachedFor = p.repo;
-      db.stash(CACHE, { repo: p.repo, at: fetchedAt, data });
+      db.stash(CACHE, { repo: p.repo, at: fetchedAt, data, settings: theirSettings });
     } catch (e) {
       problem = e.message === 'No connection' || e.code === 'offline' ? 'Offline' : e.message;
     } finally {
@@ -81,7 +94,7 @@ export async function refresh() {
 let lastTry = 0;
 export async function start() {
   const cached = await db.unstash(CACHE);
-  if (cached && cached.repo === get()?.repo) { data = cached.data; fetchedAt = cached.at; cachedFor = cached.repo; tell(); }
+  if (cached && cached.repo === get()?.repo) { data = cached.data; fetchedAt = cached.at; cachedFor = cached.repo; theirSettings = cached.settings || null; tell(); }
   const maybe = () => {
     if (!isOn() || document.visibilityState !== 'visible' || Date.now() - lastTry < 120000) return;
     lastTry = Date.now();
@@ -93,7 +106,7 @@ export async function start() {
   // The link changed (here or on another of your devices): start over.
   sync.onPartner((p) => {
     if (p && p.repo === cachedFor) { refresh(); return; }
-    data = null; fetchedAt = ''; problem = ''; cachedFor = '';
+    data = null; fetchedAt = ''; problem = ''; cachedFor = ''; theirSettings = null;
     if (p) refresh(); else { db.stash(CACHE, null); tell(); }
   });
 }
@@ -118,7 +131,7 @@ function summarize(state) {
 }
 
 let memo = null;
-function both() {
+export function both() {
   const mine = db.getState();
   if (memo && memo.mine === mine && memo.theirs === data && memo.v === version) return memo.out;
   const me = summarize(mine);
@@ -131,7 +144,7 @@ let version = 0;
 db.onChange(() => { version++; });
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
-const snap = (key) => data?.movies?.[key] || db.getState().movies[key] || null;
+export const snap = (key) => data?.movies?.[key] || db.getState().movies[key] || null;
 
 // "Seen · 8/10 · 2 viewings" for one title, for the movie and show pages.
 export function titlePanel(key) {
@@ -152,7 +165,7 @@ export function titlePanel(key) {
   if (e.watchlist) parts.push('<span class="tag wl">On watchlist</span>');
   const last = data.watches.filter((w) => w.movieId === key).sort(db.byDateDesc)[0];
   if (last) parts.push(`<span class="muted">last ${fmtDate(last.date)}</span>`);
-  return `<section class="panel partner-line" id="partnerLine"><a class="who" href="#/together">${esc(name())}</a> ${parts.length ? parts.join(' <span class="dot">·</span> ') : `<span class="muted">hasn't seen this</span>`}</section>`;
+  return `<section class="panel partner-line" id="partnerLine"><a class="who" href="#/together">${esc(name())}</a> ${parts.length ? parts.join(' <span class="dot">·</span> ') : `<span class="muted">hasn't seen this</span>`}${couple.titleExtra(key)}</section>`;
 }
 
 // One line for the Home quick links.
@@ -162,14 +175,15 @@ export function homeLink() {
   if (data) {
     const { me, them } = both();
     const shared = me.watchlist.filter((k) => them.wlSet.has(k)).length;
-    line = shared ? `${plural(shared, 'title')} on both watchlists` : `${plural(them.counts.moviesSeen, 'movie')} seen`;
+    const inbox = couple.inboxCount();
+    line = inbox ? `${plural(inbox, 'new thing', 'new things')} from ${esc(name())}` : shared ? `${plural(shared, 'title')} on both watchlists · pick one` : `${plural(them.counts.moviesSeen, 'movie')} seen`;
   }
   return `<a href="#/together"><b>You &amp; ${esc(name())}</b><span>${line}</span></a>`;
 }
 
 // ---- Together page ------------------------------------------------------------
 
-const TABS = { overview: 'Overview', watchlist: 'Watchlist', seen: 'Seen', diary: 'Diary' };
+const TABS = { overview: 'Overview', pick: 'Movie night', taste: 'Taste match', stats: 'Together', recs: 'Recommend', watchlist: 'Watchlist', seen: 'Seen', diary: 'Diary' };
 
 function grid(keys, meta = () => '') {
   return `<ul class="grid">${keys.map((k) => {
@@ -218,8 +232,9 @@ export function togetherView(view, tab, params) {
       app.innerHTML = `<h1>You &amp; ${who}</h1>${status}<p class="muted center">${problem ? '' : 'Loading…'}</p>`;
       return;
     }
-    const { me, them, together } = both();
+    const { me, them } = both();
     let body = '';
+    let extra = null;
     if (tab === 'overview') {
       const shared = me.watchlist.filter((k) => them.wlSet.has(k));
       const seenBoth = [...them.seen].filter((k) => me.seen.has(k));
@@ -240,9 +255,10 @@ export function togetherView(view, tab, params) {
         <section class="tiles" aria-label="Together">
           <a class="tile" href="#/together/seen?f=both"><b>${seenBoth.length.toLocaleString()}</b><span>seen by both</span></a>
           <a class="tile" href="#/together/watchlist?f=both"><b>${shared.length.toLocaleString()}</b><span>on both watchlists</span></a>
-          <span class="tile"><b>${together.toLocaleString()}</b><span>watched with ${who}</span></span>
-          <span class="tile"><b>${rated.length ? close + '/' + rated.length : '–'}</b><span>${rated.length ? `rated within 1 point (avg gap ${gap.toFixed(1)})` : 'rated by both'}</span></span>
+          <a class="tile" href="#/together/stats"><b>${couple.togetherCount().toLocaleString()}</b><span>watched together</span></a>
+          <a class="tile" href="#/together/taste"><b>${rated.length ? couple.matchPct() + '%' : '–'}</b><span>${rated.length ? `taste match · ${close}/${rated.length} within 1 point` : 'taste match (rate a few)'}</span></a>
         </section>
+        ${couple.overviewExtra()}
         ${shared.length ? `<section><div class="section-head"><h2>You both want to watch</h2><a href="#/together/watchlist?f=both">All</a></div>${row(shared.slice(0, 20))}</section>` : ''}
         ${them.watchlist.length ? `<section><div class="section-head"><h2>${who}'s watchlist</h2><a href="#/together/watchlist">All ${them.watchlist.length}</a></div>${row(them.watchlist.slice(0, 20))}</section>` : ''}
         ${data.watches.length ? `<section><div class="section-head"><h2>${who}'s latest</h2><a href="#/together/diary">Diary</a></div>${diaryRows(data.watches, 6)}</section>` : ''}
@@ -262,6 +278,9 @@ export function togetherView(view, tab, params) {
       body = `<div class="filter-row">${Object.entries(labels).map(([k, v]) => `<a class="chip ${filter === k ? 'sel' : ''}" href="#/together/seen?f=${k}">${v} ${sets[k].length.toLocaleString()}</a>`).join('')}</div>
         ${filter === 'only' || filter === 'them' ? `<p class="muted small">${filter === 'only' ? `What ${who} has seen and you haven't. Good picks to ask about.` : ''}</p>` : ''}
         ${keys.length ? grid(keys, bothScores(me, them)) : `<section class="empty-hero"><p>Nothing here.</p></section>`}`;
+    } else if (couple.TAB_VIEWS[tab]) {
+      extra = couple.TAB_VIEWS[tab](view, params, render);
+      body = extra.html;
     } else {
       body = data.watches.length ? diaryRows(data.watches, 300) : `<section class="empty-hero"><p>${who} hasn't logged a dated watch yet.</p></section>`;
     }
@@ -269,6 +288,7 @@ export function togetherView(view, tab, params) {
     app.innerHTML = `<h1>You &amp; ${who}</h1>${status}${tabs}${body}
       <p class="muted small center">${when ? `${who}'s log as of ${esc(when)}. ` : ''}<button type="button" class="link small" id="pRefresh">Refresh</button></p>`;
     app.querySelector('#pRefresh').onclick = () => { lastTry = Date.now(); refresh(); };
+    extra?.bind?.(app);
   };
   view.refresh = render;
   view.partner = true;

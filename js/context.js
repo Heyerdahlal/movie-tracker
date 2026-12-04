@@ -3,6 +3,7 @@
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
+import * as sync from './sync.js';
 import { esc } from './ui.js';
 
 export const PLACES = { cinema: 'Cinema', home: 'Home', friends: "Friend's place", travel: 'On the go', other: 'Elsewhere' };
@@ -30,7 +31,9 @@ export function fields(existing = null, key = null) {
   const people = existing?.with || [];
   const prov = key ? tmdb.cachedProviders(key) : null;
   const suggest = [...new Set([...(prov?.stream || []).map((p) => p.name), ...pastServices(), ...SERVICES])];
-  const known = [...new Set([...people, ...pastPeople()])].slice(0, 14);
+  // Shared viewing: their name is always offered, so watching together is one tap.
+  const partnerName = sync.getPartner()?.name;
+  const known = [...new Set([...people, ...(partnerName ? [partnerName] : []), ...pastPeople()])].slice(0, 14);
   return `<fieldset class="ctx">
     <legend>Where and with whom <span class="muted small">(optional)</span></legend>
     <div class="chip-pick" role="radiogroup" aria-label="Where">${Object.entries(PLACES).map(([k, v]) => `<label class="chip-radio"><input type="radio" name="where" value="${k}" ${where === k ? 'checked' : ''}><span>${PLACE_ICON[k]} ${esc(v)}</span></label>`).join('')}</div>

@@ -11,6 +11,7 @@ import * as themes from './themes.js';
 import * as badges from './badges.js';
 import * as people from './people.js';
 import * as partner from './partner.js';
+import * as couple from './couple.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow } from './ui.js';
 
 
@@ -117,6 +118,7 @@ function home(view) {
         <div class="section-head"><h2>New for you <span class="count">${fresh.length}</span></h2></div>
         <ul class="alert-list">${fresh.map(alertCard).join('')}</ul>
       </section>` : ''}
+      ${couple.homeSection()}
       ${statTiles()}
       ${goalPanel(year, { compact: true })}
       <nav class="quick" aria-label="More ways to log">

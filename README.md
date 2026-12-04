@@ -125,6 +125,29 @@ diary on **You & them** (`#/together`) and on every movie and show page.
   the join page asks to add it to the Home Screen first and paste the code
   there.
 
+### Together features
+
+The "You & <name>" page also has:
+
+- **Movie night**: picks a title from both watchlists (or either, or one), with
+  filters for movies or shows, length, genre, "new to both of us" and the
+  streaming services you have in Norway. Titles on both lists are picked twice
+  as often.
+- **Taste match**: a match score from every title you have both rated, exact
+  and near matches, averages, who is the tougher critic, what you both loved,
+  your biggest disagreements and a genre by genre comparison.
+- **Together**: films, episodes and hours watched together, a shared yearly
+  goal, breakdowns by year, genre, show and service, and ten couple badges
+  with six tiers each.
+- **Recommend**: send a title with a note, see what the other did with it,
+  and "might like" suggestions both ways, based on each person's ratings by
+  genre, director and actor.
+
+Neither person can write the other's log, so everything one sends lives in the
+sender's own log (`couple` in reel-log.json) and the other reads it. Watching
+together is a diary entry with the other's name under "With"; the other app
+offers to log the same entry in one tap.
+
 ## TMDB key
 
 Create a free account at themoviedb.org, then copy the API Read Access Token

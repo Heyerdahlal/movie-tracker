@@ -250,7 +250,7 @@ function medal(b, cls = '') {
   return `<span class="medal ${cls} ${b.tier >= 0 ? `t${b.tier}` : 'locked'}" aria-hidden="true"><span>${b.emoji}</span></span>`;
 }
 
-function card(b) {
+export function card(b) {
   const tierName = b.tier >= 0 ? TIERS[b.tier] : 'Locked';
   const nextLine = b.next == null
     ? `<span class="badge-next done">All tiers earned</span>`

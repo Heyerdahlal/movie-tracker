@@ -62,6 +62,9 @@
 //                  removed } }  franchises, people and top lists being tracked.
 //   movies[id].partial  a quick copy saved from a browse list; the full
 //                details are filled in shortly after.
+//   couple:      shared viewing extras, kept in each person's own log (see
+//                js/couple.js): { recs, answers, goals, services }, each an
+//                object of { [id]: { ..., updatedAt } } merged per id.
 
 const DB_NAME = 'movie-tracker';
 const STORE = 'kv';
@@ -69,7 +72,7 @@ const KEY = 'state';
 export const SCHEMA_VERSION = 1;
 
 function emptyState() {
-  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {} };
+  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {} };
 }
 
 let state = emptyState();
@@ -663,6 +666,17 @@ export function setGoal(year, { films = 0, episodes = 0, hours = 0 }) {
   save();
 }
 
+// ---- Shared viewing extras ----------------------------------------------------
+// part is "recs", "answers", "goals" or "services"; each item merges on its own.
+
+export function getCouple(part) { return state.couple?.[part] || {}; }
+export function setCouple(part, id, value) {
+  if (!state.couple) state.couple = {};
+  if (!state.couple[part]) state.couple[part] = {};
+  state.couple[part][id] = { ...value, updatedAt: new Date().toISOString() };
+  save();
+}
+
 // ---- Tracked collections ----------------------------------------------------
 // type: "franchise" (TMDB collection), "person" (role "directing" or
 // "acting"), or "top" (ref "movies" or "shows").
@@ -754,6 +768,9 @@ export function merge(a, b) {
   out.watches = [...byId.values()].filter((w) => !(out.deletedWatches[w.id] > stamp(w)));
   out.goals = newestById(a.goals, b.goals);
   out.collections = newestById(a.collections, b.collections);
+  for (const part of new Set([...Object.keys(a.couple || {}), ...Object.keys(b.couple || {})])) {
+    out.couple[part] = newestById(a.couple?.[part], b.couple?.[part]);
+  }
   for (const id of new Set([...Object.keys(a.lists || {}), ...Object.keys(b.lists || {})])) {
     const x = a.lists?.[id], y = b.lists?.[id];
     if (!x || !y) { out.lists[id] = x || y; continue; }
