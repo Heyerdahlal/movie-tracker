@@ -465,8 +465,9 @@ export function collectionView(view, id) {
         <div class="hero-text"><h1>${esc(data.name)}</h1><p class="facts">${plural(parts.length, 'film')}${later.length ? ` · ${later.length} coming` : ''}</p></div>
       </div>
       <section class="panel">${progressLine(parts, 'films')}
+        ${(() => { const i = parts.findIndex((x) => !isSeen(keyOf(x))); return i >= 0 && parts.some((x) => isSeen(keyOf(x))) ? `<p class="small">Next in release order: <b>#${i + 1} <a href="#/movie/${parts[i].id}">${esc(parts[i].title)}</a></b> <span class="muted">${esc(parts[i].year || '')}</span></p>` : ''; })()}
         <div class="row"><button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button></div></section>
-      ${seenGrid(parts)}
+      <div class="numbered">${seenGrid(parts)}</div>
       ${later.length ? `<section><h2>Coming</h2><ul class="grid">${later.map((x) => `<li><a href="#/movie/${x.id}">${poster(x.posterPath, x.title)}<span class="cell-meta small"><span class="cell-title">${esc(x.title)}</span><span class="muted">${x.releaseDate ? fmtDate(x.releaseDate) : 'No date yet'}</span></span></a></li>`).join('')}</ul></section>` : ''}
       ${data.overview ? `<p class="overview-full">${esc(data.overview)}</p>` : ''}
     </article>`;

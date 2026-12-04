@@ -112,11 +112,20 @@ function badgeKeywords(list) {
   return [...new Set((list || []).map((k) => String(k.name || '').toLowerCase()).filter((n) => BADGE_KW.test(n)))];
 }
 
+// The best YouTube trailer: an official English one if there is one, else one
+// in the original language, else any trailer, else a teaser.
+export function pickTrailer(videos, lang) {
+  const yt = (videos || []).filter((v) => v.site === 'YouTube' && v.key);
+  const score = (v) => (v.type === 'Trailer' ? 100 : v.type === 'Teaser' ? 50 : 0) + (v.official ? 20 : 0) + (v.iso_639_1 === 'en' ? 10 : v.iso_639_1 === lang ? 8 : 0) + (v.size >= 1080 ? 2 : 0);
+  const best = yt.filter((v) => v.type === 'Trailer' || v.type === 'Teaser').sort((a, b) => score(b) - score(a) || (b.published_at || '').localeCompare(a.published_at || ''))[0];
+  return best ? { key: best.key, name: best.name || 'Trailer' } : null;
+}
+
 // Full details, shaped into the snapshot we store with the library.
 // Everything version 2 stats need is captured here.
 export async function details(id) {
   if (detailCache.has(id)) return detailCache.get(id);
-  const m = await get(`/movie/${id}`, { append_to_response: 'credits,keywords' });
+  const m = await get(`/movie/${id}`, { append_to_response: 'credits,keywords,videos', include_video_language: 'en,null,no,ja,ko' });
   const crew = m.credits?.crew || [];
   const snap = {
     id: m.id,
@@ -140,6 +149,7 @@ export async function details(id) {
     collection: m.belongs_to_collection ? { id: m.belongs_to_collection.id, name: m.belongs_to_collection.name } : null,
     companies: (m.production_companies || []).slice(0, 5).map((c) => c.name),
     kw: badgeKeywords(m.keywords?.keywords),
+    trailer: pickTrailer(m.videos?.results, m.original_language),
     fetchedAt: new Date().toISOString(),
   };
   detailCache.set(id, snap);
@@ -153,7 +163,7 @@ const showCache = new Map();
 export async function showDetails(id) {
   id = String(id).replace(/^tv:/, '');
   if (showCache.has(id)) return showCache.get(id);
-  const t = await get(`/tv/${id}`, { append_to_response: 'aggregate_credits,external_ids' });
+  const t = await get(`/tv/${id}`, { append_to_response: 'aggregate_credits,external_ids,videos', include_video_language: 'en,null,no,ja,ko' });
   const last = t.last_episode_to_air;
   const next = t.next_episode_to_air;
   const isAnimation = (t.genres || []).some((g) => g.id === 16);
@@ -185,6 +195,7 @@ export async function showDetails(id) {
     seasons: (t.seasons || []).map((s) => ({ n: s.season_number, name: s.name, episodes: s.episode_count || 0, airDate: s.air_date || null, posterPath: s.poster_path })),
     lastAired: last ? { season: last.season_number, episode: last.episode_number, date: last.air_date } : null,
     nextAir: next ? { season: next.season_number, episode: next.episode_number, date: next.air_date } : null,
+    trailer: pickTrailer(t.videos?.results, t.original_language),
     fetchedAt: new Date().toISOString(),
   };
   showCache.set(id, snap);

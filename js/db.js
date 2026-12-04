@@ -63,8 +63,14 @@
 //   movies[id].partial  a quick copy saved from a browse list; the full
 //                details are filled in shortly after.
 //   couple:      shared viewing extras, kept in each person's own log (see
-//                js/couple.js): { recs, answers, goals, services }, each an
-//                object of { [id]: { ..., updatedAt } } merged per id.
+//                js/couple.js): { recs, answers, goals, services, swipes,
+//                blind, streams }, each an object of { [id]: { ..., updatedAt } }
+//                merged per id.
+//   library[key].wlNote      a short note on a watchlist title ("Kim says
+//                            it's great"), and wlPriority true for a must-see.
+//   duels:       { ["<key>|<key>"]: { a, b, w, updatedAt } } head to head
+//                picks (js/rank.js): which of two titles you liked more. One
+//                record per pair, so picking again replaces the old answer.
 
 const DB_NAME = 'movie-tracker';
 const STORE = 'kv';
@@ -72,7 +78,7 @@ const KEY = 'state';
 export const SCHEMA_VERSION = 1;
 
 function emptyState() {
-  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {} };
+  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {}, duels: {} };
 }
 
 let state = emptyState();
@@ -197,7 +203,7 @@ function touch(e) { e.updatedAt = new Date().toISOString(); }
 export function saveMovie(snapshot) {
   if (!snapshot || !snapshot.id) return;
   // Keep the stored copy small: the full text is fetched fresh when online.
-  const { overview, tagline, ...slim } = snapshot;
+  const { overview, tagline, trailer, ...slim } = snapshot;
   slim.cast = (snapshot.cast || []).slice(0, 8).map(({ id, name, character }) => ({ id, name, character }));
   state.movies[String(snapshot.id)] = slim;
   save();
@@ -244,6 +250,33 @@ export function setWatchlist(movieId, on) {
   const e = entry(movieId);
   e.watchlist = !!on;
   e.watchlistAddedAt = on ? new Date().toISOString() : null;
+  if (!on) delete e.wlPriority;
+  touch(e);
+  save();
+}
+
+// A must-see flag and a short note ("Kim recommended it") on a watchlist title.
+export function setWatchlistInfo(key, { note, priority } = {}) {
+  const e = entry(key);
+  if (note !== undefined) { const n = String(note || '').trim().slice(0, 200); if (n) e.wlNote = n; else delete e.wlNote; }
+  if (priority !== undefined) { if (priority) e.wlPriority = true; else delete e.wlPriority; }
+  touch(e);
+  save();
+}
+
+// ---- Undo ------------------------------------------------------------------
+// A copy of a title's seen / rating / watchlist fields, put back by Undo.
+// Episodes are left alone (restoreEps handles those with fresh stamps).
+const UNDO_FIELDS = ['seen', 'rating', 'watchlist', 'watchlistAddedAt', 'seenMarkedAt', 'wlNote', 'wlPriority'];
+export function captureEntry(key) {
+  const e = state.library[String(key)];
+  const out = {};
+  for (const f of UNDO_FIELDS) out[f] = e ? e[f] ?? null : null;
+  return out;
+}
+export function restoreEntry(key, copy) {
+  const e = entry(key);
+  for (const f of UNDO_FIELDS) { if (copy[f] === null || copy[f] === undefined) { if (f === 'wlNote' || f === 'wlPriority') delete e[f]; else e[f] = f === 'seen' || f === 'watchlist' ? false : null; } else e[f] = copy[f]; }
   touch(e);
   save();
 }
@@ -355,7 +388,7 @@ export function getShow(id) { return state.movies[showKey(id)] || null; }
 
 export function saveShow(snapshot) {
   if (!snapshot || !snapshot.id) return;
-  const { overview, tagline, ...slim } = snapshot;
+  const { overview, tagline, trailer, ...slim } = snapshot;
   slim.cast = (snapshot.cast || []).slice(0, 8).map(({ id, name, character }) => ({ id, name, character }));
   const key = showKey(snapshot.id);
   // Keep season runtimes learned from season pages if the new copy lacks them.
@@ -678,10 +711,37 @@ export function setGoal(year, { films = 0, episodes = 0, hours = 0 }) {
 // part is "recs", "answers", "goals" or "services"; each item merges on its own.
 
 export function getCouple(part) { return state.couple?.[part] || {}; }
+// Many items of one part in one go (one save, one sync).
+export function setCoupleMany(part, items) {
+  if (!Object.keys(items).length) return;
+  if (!state.couple) state.couple = {};
+  if (!state.couple[part]) state.couple[part] = {};
+  const now = new Date().toISOString();
+  for (const [id, value] of Object.entries(items)) state.couple[part][id] = { ...value, updatedAt: now };
+  save();
+}
 export function setCouple(part, id, value) {
   if (!state.couple) state.couple = {};
   if (!state.couple[part]) state.couple[part] = {};
   state.couple[part][id] = { ...value, updatedAt: new Date().toISOString() };
+  save();
+}
+
+// ---- Head to head ---------------------------------------------------------------
+
+export const duelId = (a, b) => [String(a), String(b)].sort().join('|');
+export function setDuel(a, b, winner) {
+  if (!state.duels) state.duels = {};
+  const id = duelId(a, b);
+  const prev = state.duels[id] || null;
+  state.duels[id] = { a: String(a), b: String(b), w: String(winner), updatedAt: new Date().toISOString() };
+  save();
+  return prev;
+}
+export function clearDuel(a, b, prev = null) {
+  const id = duelId(a, b);
+  // A cleared pick stays as a record without a winner, so other devices drop it too.
+  state.duels[id] = prev ? { ...prev, updatedAt: new Date().toISOString() } : { a: String(a), b: String(b), w: '', updatedAt: new Date().toISOString() };
   save();
 }
 
@@ -776,6 +836,7 @@ export function merge(a, b) {
   out.watches = [...byId.values()].filter((w) => !(out.deletedWatches[w.id] > stamp(w)));
   out.goals = newestById(a.goals, b.goals);
   out.collections = newestById(a.collections, b.collections);
+  out.duels = newestById(a.duels, b.duels);
   for (const part of new Set([...Object.keys(a.couple || {}), ...Object.keys(b.couple || {})])) {
     out.couple[part] = newestById(a.couple?.[part], b.couple?.[part]);
   }

@@ -141,7 +141,7 @@ async function lookup(kind, name, fn) {
 }
 
 // A hand-picked title, matched once and remembered on this device.
-async function findTitle(title, year) {
+export async function findTitle(title, year) {
   const k = `title:${title.toLowerCase()}|${year}`;
   try { const v = JSON.parse(localStorage.getItem(k) || 'null'); if (v) return v; } catch {}
   const it = await tmdb.findMovie(title, year);

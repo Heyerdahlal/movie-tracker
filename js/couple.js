@@ -24,6 +24,7 @@ import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as partner from './partner.js';
 import * as browseUi from './browse.js';
+import { norm as svcNorm } from './streams.js';
 import { TIERS, card as badgeCard } from './badges.js';
 import { app, modal, esc, fmtDate, plural, epLabel, linkFor, poster, stars, fmtScore, fmtRuntime, toast } from './ui.js';
 
@@ -451,7 +452,7 @@ function pickPool() {
 }
 
 function filtered(keys, me, them) {
-  const ours = new Set(ourServices());
+  const ours = new Set(ourServices().map(svcNorm));
   return keys.filter((k) => {
     const m = metaOf(k);
     if (pick.kind === 'movie' && db.isTv(k)) return false;
@@ -459,7 +460,7 @@ function filtered(keys, me, them) {
     if (pick.fresh && (me.seen.has(k) || them.seen.has(k))) return false;
     if (pick.len && (runtimeOf(m) === 0 || runtimeOf(m) > pick.len)) return false;
     if (pick.genre && !(m.genres || []).includes(pick.genre)) return false;
-    if (pick.ours) { const p = provs?.get(k); if (!p || !p.stream.some((s) => ours.has(s.name))) return false; }
+    if (pick.ours) { const p = provs?.get(k); if (!p || !p.stream.some((s) => ours.has(svcNorm(s.name)))) return false; }
     return true;
   });
 }
@@ -698,6 +699,7 @@ export function overviewExtra() {
   return `${n ? `<section><div class="section-head"><h2>Waiting for you <span class="count">${n}</span></h2><a href="#/together/recs">All</a></div>${inboxCards(4)}</section>` : ''}
     <nav class="quick" aria-label="Together">
       <a href="#/together/pick"><b>Movie night</b><span>Pick from your watchlists</span></a>
+      <a href="#/together/swipe"><b>Swipe to match</b><span>Say yes or no, see what you both want</span></a>
       <a href="#/together/recs"><b>Recommend</b><span>What ${who()} might like</span></a>
       <a href="#/together/stats"><b>Together</b><span>${g ? (g.films ? `${f.filmsThisYear}/${g.films} films toward your ${year()} goal` : `${f.epsThisYear}/${g.episodes} episodes toward your ${year()} goal`) : 'Stats, goals and couple badges'}</span></a>
     </nav>`;
