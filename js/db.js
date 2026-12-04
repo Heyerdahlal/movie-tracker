@@ -586,6 +586,14 @@ export function dismissAlert(key, marker) {
   save();
 }
 
+// Rewatch reminders: hide a favourite until a date ("Not now").
+export function snoozeRewatch(key, until) {
+  const e = entry(key);
+  e.rewatchOff = until || null;
+  touch(e);
+  save();
+}
+
 // ---- Lists and tags -------------------------------------------------------
 
 const liveLists = () => Object.values(state.lists || {}).filter((l) => !l.deletedAt);
@@ -794,8 +802,18 @@ export function serialize() { return JSON.stringify({ app: 'movie-tracker', save
 
 // ---- Backup -------------------------------------------------------------
 
+// Keys and codes live in this device's settings, never in the log. In case a
+// future version ever puts one there, a download leaves anything like that out.
+const SECRET_KEY = /token|secret|password|api.?key|tmdb.?key|sync.?code|read.?code|write.?code/i;
+const SECRET_VALUE = /^(github_pat_|ghp_|gho_|ghs_|eyJ)/;
+function scrub(v) {
+  if (Array.isArray(v)) return v.map(scrub);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k, x]) => !SECRET_KEY.test(k) && !(typeof x === 'string' && SECRET_VALUE.test(x))).map(([k, x]) => [k, scrub(x)]));
+  return v;
+}
+
 export function exportJson() {
-  return JSON.stringify({ app: 'movie-tracker', exportedAt: new Date().toISOString(), ...state }, null, 2);
+  return JSON.stringify(scrub({ app: 'movie-tracker', exportedAt: new Date().toISOString(), ...state }), null, 2);
 }
 
 export function importJson(text) {
