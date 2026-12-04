@@ -552,23 +552,80 @@ const tried = new Set(); // asked TMDB this session already
 let collTab = 'active'; // In progress or Completed, for this visit
 let themeGroup = themes.GROUPS[0];
 
-export function completedCollections() {
-  return liveTracked().filter((c) => { const x = collCache(c.id); return x && x.keys.length && progressOf(x.keys).seen >= x.keys.length; });
-}
-
 // Tracked themes that were retired (like the old all-in-one cult list) are hidden.
 export const liveTracked = () => db.trackedCollections().filter((c) => c.type !== 'theme' || themes.getTheme(c.ref));
+
+// ---- Completing collections without tracking them ---------------------------------
+// A collection counts as completed as soon as every title in it is seen, whether
+// or not it is tracked. Tracking only puts one in "In progress" to follow along.
+// Candidates: everything tracked, every themed collection, franchises with 2+
+// films seen, and directors and actors with 3+ titles seen. Small franchises
+// (one film out so far) and people with under 3 well-known films don't count.
+
+const MIN_KEYS = { franchise: 2, person: 3 };
+const AUTO_DAYS = 30; // how long an untracked member list stays fresh
+
+function candidates() {
+  const out = new Map();
+  for (const c of liveTracked()) out.set(c.id, { ...c, tracked: true });
+  const add = (c) => { if (!out.has(c.id)) out.set(c.id, { ...c, tracked: false }); };
+  for (const t of themes.THEMES) add({ id: db.collectionId('theme', t.id), type: 'theme', ref: t.id, name: t.name });
+  for (const f of myFranchises()) if (f.seen >= 2) add({ id: db.collectionId('franchise', f.id), type: 'franchise', ref: String(f.id), name: f.name });
+  for (const f of people.favourites({ min: 3 })) add({ id: db.collectionId('person', f.id, f.role), type: 'person', ref: String(f.id), role: f.role, name: `${f.name} (${f.role === 'directing' ? 'director' : 'actor'})` });
+  return [...out.values()];
+}
+
+const isComplete = (c, x = collCache(c.id)) => !!(x && x.keys?.length >= (MIN_KEYS[c.type] || 1) && progressOf(x.keys).seen >= x.keys.length);
+
+export function completedCollections() {
+  return candidates().filter((c) => isComplete(c));
+}
+
+// Tracked collections plus finished ones, for the Collections tab count.
+export const collectionCount = () => new Set([...liveTracked().map((c) => c.id), ...completedCollections().map((c) => c.id)]).size;
+
+// Count member lists in the background, a little at a time, so collections
+// finished before this existed (or never tracked) are found. Listeners get the
+// newly completed ones at the end, or [] for a progress refresh.
+let scanning = false;
+const scanListeners = new Set();
+export const onCollectionsFound = (fn) => scanListeners.add(fn);
+const tell = (list) => scanListeners.forEach((fn) => fn(list));
+export async function scanCollections() {
+  if (scanning || !tmdb.hasKey()) return;
+  const stale = (c) => { const x = collCache(c.id); return !x || Date.now() - x.at > (c.tracked ? CACHE_DAYS : AUTO_DAYS) * 864e5; };
+  // Tracked ones first, then franchises and people (one lookup each), then themes.
+  const order = { franchise: 1, person: 2, theme: 3, top: 4 };
+  const todo = candidates().filter((c) => stale(c) && !tried.has(c.id) && (c.tracked || c.type !== 'top'))
+    .sort((a, b) => (b.tracked - a.tracked) || (order[a.type] - order[b.type]));
+  if (!todo.length) return;
+  scanning = true;
+  const before = new Set(completedCollections().map((c) => c.id));
+  const found = [];
+  let fails = 0, n = 0;
+  try {
+    for (const c of todo) {
+      tried.add(c.id);
+      try { await membersOf(c); fails = 0; } catch { if (!navigator.onLine || ++fails >= 5) break; continue; }
+      if (!before.has(c.id) && isComplete(c)) found.push(c);
+      if (++n % 15 === 0) tell([]);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } finally { scanning = false; }
+  tell(found);
+}
 
 export function collectionsBody(view) {
   const tracked = liveTracked();
   const prOf = (c) => { const cache = collCache(c.id); return cache ? progressOf(cache.keys) : null; };
-  const isDone = (c) => { const pr = prOf(c); return !!(pr && pr.total && pr.seen >= pr.total); };
-  const done = tracked.filter(isDone);
+  const done = completedCollections();
+  const doneIds = new Set(done.map((c) => c.id));
+  const isDone = (c) => doneIds.has(c.id) || isComplete(c);
   const active = tracked.filter((c) => !isDone(c))
     .sort((a, b) => { const p = prOf(a), q = prOf(b); return (q && q.total ? q.seen / q.total : -1) - (p && p.total ? p.seen / p.total : -1); });
   if (!done.length) collTab = 'active';
   const shown = collTab === 'done' ? done : active;
-  const mine = myFranchises().filter((f) => !db.isTracked(db.collectionId('franchise', f.id)));
+  const mine = myFranchises().filter((f) => !db.isTracked(db.collectionId('franchise', f.id)) && !doneIds.has(db.collectionId('franchise', f.id)));
   const favs = people.favourites({ min: 2 }).filter((f) => !db.isTracked(db.collectionId('person', f.id, f.role)) && (f.role === 'directing' || f.count >= 3));
   const favDirectors = favs.filter((f) => f.role === 'directing').slice(0, 8);
   const favActors = favs.filter((f) => f.role === 'acting').slice(0, 10);
@@ -589,16 +646,16 @@ export function collectionsBody(view) {
       <span class="coll-text"><b>${esc(c.name)}</b>
         ${pr ? `<span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${pr.seen.toLocaleString()} of ${pr.total.toLocaleString()} seen · ${complete ? 'Complete 🎉' : `${pct}% · ${(pr.total - pr.seen).toLocaleString()} to go`}</span>` : '<span class="muted small">Counting…</span>'}
       </span></a>
-      <button type="button" class="link small" data-untrack="${esc(c.id)}" aria-label="Stop tracking ${esc(c.name)}">Remove</button></li>`;
+      ${c.tracked === false ? '' : `<button type="button" class="link small" data-untrack="${esc(c.id)}" aria-label="Stop tracking ${esc(c.name)}">Remove</button>`}</li>`;
   };
   const groupThemes = themes.THEMES.filter((t) => t.group === themeGroup);
   const html = `
-    <p class="muted small">Franchises, directors, themes and top lists you're working through. Finish one and it moves to <b>Completed</b>.</p>
-    ${tracked.length ? `<div class="filter-row" role="group" aria-label="Show">
+    <p class="muted small">Franchises, directors, themes and top lists you're working through. Finish any collection, tracked or not, and it lands in <b>Completed</b> by itself. Track one to follow your progress under In progress.</p>
+    ${tracked.length || done.length ? `<div class="filter-row" role="group" aria-label="Show">
         <button type="button" class="chip ${collTab === 'active' ? 'sel' : ''}" data-colltab="active" aria-pressed="${collTab === 'active'}">In progress ${active.length}</button>
         <button type="button" class="chip ${collTab === 'done' ? 'sel' : ''}" data-colltab="done" aria-pressed="${collTab === 'done'}" ${done.length ? '' : 'disabled'}>🏁 Completed ${done.length}</button>
       </div>
-      ${shown.length ? `<ul class="coll-list tracked">${shown.map(row).join('')}</ul>` : '<p class="muted">Everything you track is complete. Pick a new one below!</p>'}`
+      ${shown.length ? `<ul class="coll-list tracked">${shown.map(row).join('')}</ul>` : (collTab === 'done' ? '' : tracked.length ? '<p class="muted">Everything you track is complete. Pick a new one below!</p>' : '<p class="muted">Nothing tracked right now. Track a collection below to follow your progress here.</p>')}`
     : '<section class="empty-hero"><p>Nothing tracked yet. Pick a themed collection below, or track a franchise, a director, or the Top 250 to see your progress through it here.</p></section>'}
     <div class="row add-colls">
       ${!db.isTracked('top:movies') ? '<button type="button" class="btn" data-track-top="movies">+ Top 250 movies</button>' : ''}
@@ -635,6 +692,7 @@ export function collectionsBody(view) {
         if (!view.dead) rerender();
       })();
     }
+    scanCollections();
     // Fill in member lists that aren't known on this device yet.
     const missing = tracked.filter((c) => { const x = collCache(c.id); return !tried.has(c.id) && (!x || Date.now() - x.at > CACHE_DAYS * 864e5); });
     missing.forEach((c) => tried.add(c.id));
