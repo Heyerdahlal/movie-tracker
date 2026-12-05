@@ -545,7 +545,7 @@ function progressOf(keys) {
   return { seen, total: keys.length };
 }
 
-const collHref = (c) => (c.type === 'theme' ? `#/theme/${c.ref}` : c.type === 'franchise' ? `#/collection/${c.ref}` : c.type === 'person' ? `#/person/${c.ref}?r=${c.role}&k=movie` : c.ref === 'shows' ? '#/browse?k=tv&l=top' : '#/browse?k=movie&l=top');
+export const collHref = (c) => (c.type === 'theme' ? `#/theme/${c.ref}` : c.type === 'franchise' ? `#/collection/${c.ref}` : c.type === 'person' ? `#/person/${c.ref}?r=${c.role}&k=movie` : c.ref === 'shows' ? '#/browse?k=tv&l=top' : '#/browse?k=movie&l=top');
 
 const tried = new Set(); // asked TMDB this session already
 
