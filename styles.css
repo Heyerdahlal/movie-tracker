@@ -787,3 +787,39 @@ dialog.wide { width: min(960px, calc(100vw - 24px)); }
 .fav-mark { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, 0.65); color: var(--fav); font-size: 0.8rem; line-height: 22px; text-align: center; pointer-events: none; }
 .btn.fav-btn.on { color: var(--fav); border-color: var(--fav); }
 .tag.fav { color: var(--fav); border-color: #7a3444; }
+
+/* ---- Badge pages: what each badge counts ---- */
+.badge-card.pressable { position: relative; cursor: pointer; transition: transform 0.08s, background 0.15s; }
+.badge-card.pressable:hover { background: var(--surface-2); }
+.badge-card.pressable:active { transform: scale(0.985); }
+.badge-card.pressable .badge-top b::after { content: ' ›'; color: var(--muted); font-weight: 400; }
+.badge-hit { position: absolute; inset: 0; border-radius: var(--radius); z-index: 1; }
+.badge-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bd-head { margin-bottom: 16px; }
+.bd-head h1 { margin: 0; font-size: 1.4rem; }
+.bd-head .badge-body { gap: 6px; }
+.bd-head p { margin: 0; }
+.bd-value b { font-size: 1.5rem; color: var(--accent); }
+.medal.big { width: 72px; height: 72px; font-size: 2.2rem; }
+.bd-filter { width: 100%; margin: 0 0 14px; }
+.bd-sec { margin-bottom: 20px; }
+.bd-sec h2 a, .bd-fold summary a { color: var(--text); }
+.bd-sec > p, .bd-fold > p { margin: 0 0 8px; }
+.bd-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: 1fr; gap: 6px; }
+@media (min-width: 620px) { .bd-list { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 1000px) { .bd-list { grid-template-columns: 1fr 1fr 1fr; } }
+.bd-list > li > a, .bd-list > li > div { display: flex; gap: 10px; align-items: center; min-height: 48px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 6px 6px; color: var(--text); }
+.bd-list > li.bd-plain > a, .bd-list > li.bd-plain > div { padding-left: 12px; }
+.bd-list > li > a:hover { border-color: var(--muted); }
+.poster.bd-thumb { width: 36px; flex: none; border-radius: 4px; }
+.poster.bd-thumb.poster-blank { height: 54px; font-size: 0; }
+.bd-text { display: flex; flex-direction: column; min-width: 0; }
+.bd-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.bd-more { width: 100%; margin-bottom: 12px; }
+.bd-fold { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; padding: 0 12px; }
+.bd-fold summary { cursor: pointer; padding: 12px 0; font-weight: 600; list-style-position: inside; }
+.bd-fold[open] { padding-bottom: 6px; }
+.bd-fold .bd-list > li > a, .bd-fold .bd-list > li > div { background: var(--surface-2); }
+.bd-fold.gap { border-style: dashed; background: transparent; }
+.bd-fold.gap summary .count { color: var(--accent); }
+.bd-empty { margin: 0 0 12px; }
