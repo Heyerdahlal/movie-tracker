@@ -102,7 +102,8 @@ await test('every page opens without errors', async () => {
   const routes = ['#/', '#/search?q=parasite', '#/diary', '#/library', '#/watchlist', '#/library/shows', '#/library/collections', '#/library/lists', '#/favs',
     '#/stats', `#/stats?p=${YEAR}`, `#/review/${YEAR}`, '#/recap', '#/badges', '#/settings', '#/movie/1', '#/show/10', '#/browse', '#/foryou', '#/recs',
     '#/calendar', '#/tonight', '#/rewatch', '#/rank', '#/order', '#/together', '#/history', '#/check', `#/wrapped/${YEAR}`, `#/wrapped/${YEAR}?who=partner`, '#/map', '#/map?y=all',
-    '#/bingo', `#/bingo?p=${YEAR}`, '#/crowd', '#/eps/10', '#/people', '#/people?r=directing', '#/quiz'];
+    '#/bingo', `#/bingo?p=${YEAR}`, '#/crowd', '#/eps/10', '#/people', '#/people?r=directing', '#/quiz',
+    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/advent'];
   for (const r of routes) {
     await go(a.page, r);
     await a.page.waitForTimeout(150);
@@ -461,6 +462,110 @@ await test('guess the film: ten questions with one right answer each', async () 
   });
   assert(ok, 'an empty log gives no questions');
   noErrors(a.errors, 'quiz');
+  await a.close();
+});
+
+await test('blurry poster: five rounds, points for speed, daily score saved', async () => {
+  const a = await open({ partner: true });
+  const r = await a.page.evaluate(async () => {
+    const b = await import('/js/blur.js');
+    const items = Array.from({ length: 8 }, (_, i) => ({ key: String(i), title: `T${i}`, posterPath: '/x.jpg' }));
+    const r1 = b.rounds(items, '2030-01-01'), r2 = b.rounds(items, '2030-01-01');
+    return { n: r1.length, same: JSON.stringify(r1) === JSON.stringify(r2), fair: r1.every((x) => x.options.length === 4 && x.options.some((o) => o.key === x.it.key)), pts: [b.points(0), b.points(7.5), b.points(15), b.points(40)], few: b.rounds(items.slice(0, 3), 'x').length };
+  });
+  assert(r.n === 5 && r.same && r.fair && r.pts.join() === '10,6,1,1' && r.few === 0, JSON.stringify(r));
+  await go(a.page, '#/blur');
+  await a.page.click('#go');
+  for (let i = 0; i < 5; i++) {
+    await a.page.waitForSelector('.blur-img');
+    await a.page.click('.quiz-opt:not([disabled])');
+    await a.page.click('#nextR');
+  }
+  const t = await text(a.page);
+  assert(/\/ 50/.test(t), t.slice(0, 300));
+  const saved = await a.page.evaluate(async () => Object.values((await import('/js/db.js')).getCouple('blur')).length);
+  assert(saved === 1, 'daily score should be saved');
+  noErrors(a.errors, 'blur');
+  await a.close();
+});
+
+await test('monthly showdown: rounds decide the month, trophies go on the shelf', async () => {
+  const a = await open({ partner: true });
+  const r = await a.page.evaluate(async () => {
+    const s = await import('/js/showdown.js');
+    const j = (me, them) => s.judge(me, them).winner;
+    const shelf = s.shelf([{ month: '2025-01', winner: 'me' }, { month: '2025-02', winner: 'them' }, { month: '2025-03', winner: 'me' }, { month: '2026-01', winner: 'tie' }, { month: '2026-02', winner: 'me', current: true }]);
+    return {
+      w: [j({ minutes: 300, titles: 1, episodes: 9 }, { minutes: 100, titles: 4, episodes: 2 }), j({ minutes: 100, titles: 2, episodes: 0 }, { minutes: 200, titles: 2, episodes: 0 }), j({ minutes: 0, titles: 0, episodes: 0 }, { minutes: 0, titles: 0, episodes: 0 })],
+      shelf,
+    };
+  });
+  assert(r.w.join() === 'me,them,none', JSON.stringify(r.w));
+  assert(r.shelf[0].year === '2026' && r.shelf[0].ties === 1 && r.shelf[1].me === 2 && r.shelf[1].them === 1, JSON.stringify(r.shelf));
+  await a.page.waitForTimeout(800);
+  await go(a.page, '#/showdown');
+  const t = await text(a.page);
+  assert(/Trophy shelf/.test(t) && /Anne/.test(t) && /Hours/.test(t), t.slice(0, 400));
+  noErrors(a.errors, 'showdown');
+  await a.close();
+});
+
+await test('six degrees finds the shortest link through seen titles', async () => {
+  const a = await open();
+  const r = await a.page.evaluate(async () => {
+    const d = await import('/js/degrees.js');
+    const f = (id, cast) => ({ id, title: `F${id}`, cast: cast.map((c) => ({ id: c, name: `P${c}` })) });
+    const st = { movies: { 1: f(1, [1, 2]), 2: f(2, [2, 3]), 3: f(3, [3, 4]), 4: f(4, [1, 4]), 5: f(5, [5, 6]) }, library: { 1: { seen: true }, 2: { seen: true }, 3: { seen: true }, 5: { seen: true } }, watches: [] };
+    const g = d.graph([st]);
+    // Film 4 isn't seen, so 1 to 4 takes three steps, not one.
+    return { c: d.chain(g, 1, 4), none: d.chain(g, 1, 5), self: d.chain(g, 2, 2) };
+  });
+  assert(JSON.stringify(r.c) === JSON.stringify([1, '1', 2, '2', 3, '3', 4]) && r.none === null && r.self.length === 1, JSON.stringify(r));
+  noErrors(a.errors, 'degrees');
+  await a.close();
+});
+
+await test('watcher personality: a name, sliders, and both cards side by side', async () => {
+  const a = await open({ partner: true });
+  const r = await a.page.evaluate(async () => {
+    const p = await import('/js/personality.js');
+    const base = { series: { v: 0.2 }, world: { v: 0.3 }, era: { v: 0.2 }, critic: { v: 0.6 }, rewatch: { v: 0.1 }, weekend: { v: 0.3 } };
+    return [p.archetype(base), p.archetype({ ...base, series: { v: 0.8 }, world: { v: 0.7 } }), p.archetype({ ...base, series: { v: 0.5 }, era: { v: 0.7 } })];
+  });
+  assert(r.join('|') === 'The Curious Film Buff|The Globetrotting Binger|The Old-School All-Rounder', r.join('|'));
+  await a.page.waitForTimeout(800);
+  await go(a.page, '#/personality');
+  const n = await a.page.$$eval('.persona', (els) => els.length);
+  const t = await text(a.page);
+  assert(n === 2 && /Anne/.test(t) && /Share both cards/.test(t), `${n} ${t.slice(0, 300)}`);
+  noErrors(a.errors, 'personality');
+  await a.close();
+});
+
+await test('christmas calendar: doors open on their day with an unseen festive film', async () => {
+  const a = await open({ now: new Date('2026-12-05T12:00:00') });
+  const festive = await a.page.evaluate(() => document.body.classList.contains('festive'));
+  assert(festive, 'the festive look should be on in December');
+  assert(/Christmas calendar/.test(await text(a.page)), 'home card');
+  await go(a.page, '#/advent');
+  const ready = await a.page.$$eval('.door.ready', (els) => els.length);
+  const shut = await a.page.$$eval('.door.shut', (els) => els.length);
+  assert(ready === 5 && shut === 19, `${ready} ready, ${shut} shut`);
+  await a.page.click('.door.ready[data-d="1"]');
+  await a.page.waitForSelector('.door.open', { timeout: 8000 });
+  await a.page.click('.door.ready[data-d="2"]');
+  await a.page.waitForFunction(() => document.querySelectorAll('.door.open').length === 2, null, { timeout: 8000 });
+  const picks = await a.page.evaluate(async () => Object.values((await import('/js/db.js')).getCouple('advent')).map((p) => p.key));
+  assert(picks.length === 2 && picks[0] !== picks[1], JSON.stringify(picks));
+  // Turning the look off sticks.
+  await a.page.click('#festive');
+  assert(!(await a.page.evaluate(() => document.body.classList.contains('festive'))), 'look should turn off');
+  const r = await a.page.evaluate(async () => {
+    const x = await import('/js/xmas.js');
+    return { nov: x.openUpTo(new Date(2026, 10, 30)), dec: x.openUpTo(new Date(2026, 11, 31)), same: x.order(2026).map((t) => t.title).join() === x.order(2026).map((t) => t.title).join(), differ: x.order(2026)[0].title !== x.order(2027)[0].title || x.order(2026)[1].title !== x.order(2027)[1].title };
+  });
+  assert(r.nov === 0 && r.dec === 24 && r.same && r.differ, JSON.stringify(r));
+  noErrors(a.errors, 'advent');
   await a.close();
 });
 

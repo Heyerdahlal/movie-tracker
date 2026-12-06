@@ -38,6 +38,11 @@ import * as crowd from './crowd.js';
 import * as epmap from './epmap.js';
 import * as milestones from './milestones.js';
 import * as quiz from './quiz.js';
+import * as blur from './blur.js';
+import * as showdown from './showdown.js';
+import * as degrees from './degrees.js';
+import * as personality from './personality.js';
+import * as xmas from './xmas.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow, trailerButton } from './ui.js';
 
 
@@ -51,11 +56,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats', bingo: 'home', crowd: 'stats', eps: '', people: 'stats', quiz: 'home' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats', bingo: 'home', crowd: 'stats', eps: '', people: 'stats', quiz: 'home', blur: 'home', showdown: 'home', degrees: 'home', personality: 'stats', advent: 'home' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   const restoreScroll = nav.beforeRoute(name);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView, bingo: bingo.bingoView, crowd: crowd.crowdView, eps: epmap.epMapView, people: milestones.peopleView, quiz: quiz.quizView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView, bingo: bingo.bingoView, crowd: crowd.crowdView, eps: epmap.epMapView, people: milestones.peopleView, quiz: quiz.quizView, blur: blur.blurView, showdown: showdown.showdownView, degrees: degrees.degreesView, personality: personality.personalityView, advent: xmas.adventView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -150,6 +155,7 @@ function home(view) {
         <p class="muted small">One tap logs the next episode for today.</p>
         <div class="row-scroll">${cw.map(continueCard).join('')}</div>
       </section>` : ''}
+      ${xmas.homeCard()}
       ${wrapped.homeCard()}
       ${onThisDay.homeSection()}
       ${couple.homeSection()}
@@ -171,6 +177,10 @@ function home(view) {
         <a href="#/map"><b>World map</b><span>${worldmap.byCountry(db.getState(), year).size} countries this year</span></a>
         <a href="#/bingo"><b>Movie bingo</b><span>${esc(bingo.homeLine())}</span></a>
         <a href="#/quiz"><b>Guess the film</b><span>A quiz from your own logs</span></a>
+        <a href="#/blur"><b>Blurry poster</b><span>${esc(blur.homeLine())}</span></a>
+        ${partner.isOn() ? `<a href="#/showdown"><b>Monthly showdown</b><span>${esc(showdown.homeLine())}</span></a>` : ''}
+        <a href="#/degrees"><b>Six degrees</b><span>Link two actors through films you've seen</span></a>
+        <a href="#/personality"><b>Watcher personality</b><span>${esc(personality.homeLine())}</span></a>
         <a href="#/crowd"><b>You vs the crowd</b><span>${esc(crowd.homeLine())}</span></a>
         <a href="#/people"><b>Most watched people</b><span>${esc(milestones.homeLine())}</span></a>
       </nav>

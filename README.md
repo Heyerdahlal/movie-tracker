@@ -140,6 +140,11 @@ with your key, reporting any that match a different film or none.
 - **Episode ratings** (`#/eps/<id>`, button on a show): every episode coloured by its TMDB score, seen ones marked.
 - **Most watched people** (`#/people`) and a toast at 10, 25, 50... titles with the same actor or director.
 - **Guess the film** (`#/quiz`): ten questions from your log and your partner's.
+- **Blurry poster** (`#/blur`): guess the film as its poster sharpens. A daily round, the same for both of you, with a scoreboard, plus free play.
+- **Monthly showdown** (`#/showdown`): hours, titles and episodes against your partner each month; the winner gets a trophy on the shelf.
+- **Six degrees** (`#/degrees`): link two actors through films and shows you've seen (or either of you has seen).
+- **Watcher personality** (`#/personality`): a card that sums up how you watch, next to your partner's, saved as one picture to share.
+- **Christmas calendar** (`#/advent`): a door a day from 1 to 24 December with a festive film you haven't seen, and a festive look through December (can be turned off there).
 - Films you've seen with no runtime on TMDB count as 105 minutes (`db.filmMinutes`); films not out yet count as nothing and aren't flagged.
 - When a new version arrives while the app is open, a bar offers **Update now**.
 
