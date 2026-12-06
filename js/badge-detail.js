@@ -75,7 +75,7 @@ const DETAIL = {
   episodes: (b, f) => [{ title: 'Episodes per show', items: [...f.shows].sort((a, c) => c.p.episodesSeen - a.p.episodesSeen).map((x) => showItem(x)) }],
   hours: (b, f) => {
     const st = s();
-    const films = views(f).map(({ key, v }) => ({ key, min: (st.movies[key]?.runtime || 0) * v, v }));
+    const films = views(f).map(({ key, v }) => ({ key, min: db.filmMinutes(st.movies[key]) * v, v }));
     const shows = f.shows.map((x) => ({ key: x.key, min: showMinutes(x.key), eps: x.p.episodesSeen }));
     const rows = [...films, ...shows].filter((x) => x.min > 0).sort((a, c) => c.min - a.min);
     return [{ title: 'Where the hours went', note: 'Biggest first. Rewatches count every time.', items: rows.map((x) => ({ key: x.key, sub: `${fmtHours(x.min)}${x.min >= 60 ? ' hours' : ''}${x.v > 1 ? ` · ${x.v} viewings` : ''}${x.eps ? ` · ${plural(x.eps, 'episode')}` : ''}` })) }];

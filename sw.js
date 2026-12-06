@@ -2,8 +2,8 @@
 // Your log lives in IndexedDB and never goes through here.
 // TMDB answers (title pages, seasons, search) are kept too, so anything you
 // have opened before still shows when there is no signal.
-const VERSION = 'reel-log-v20';
-const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/db.js', 'js/tmdb.js', 'js/sync.js', 'js/stats.js', 'js/ui.js', 'js/context.js', 'js/browse.js', 'js/lists.js', 'js/alerts.js', 'js/themes.js', 'js/badges.js', 'js/badge-detail.js', 'js/people.js', 'js/must-watch.js', 'js/studios.js', 'js/partner.js', 'js/couple.js', 'js/nav.js', 'js/recs.js', 'js/tonight.js', 'js/time.js', 'js/export.js', 'js/watchnote.js', 'js/rank.js', 'js/recap.js', 'js/order.js', 'js/match.js', 'js/streams.js', 'js/offline.js', 'js/favs.js', 'js/history.js', 'js/check.js', 'js/wrapped.js', 'js/onthisday.js', 'js/worldmap.js', 'js/world-shapes.js', 'js/money.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const VERSION = 'reel-log-v21';
+const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/db.js', 'js/tmdb.js', 'js/sync.js', 'js/stats.js', 'js/ui.js', 'js/context.js', 'js/browse.js', 'js/lists.js', 'js/alerts.js', 'js/themes.js', 'js/badges.js', 'js/badge-detail.js', 'js/people.js', 'js/must-watch.js', 'js/studios.js', 'js/partner.js', 'js/couple.js', 'js/nav.js', 'js/recs.js', 'js/tonight.js', 'js/time.js', 'js/export.js', 'js/watchnote.js', 'js/rank.js', 'js/recap.js', 'js/order.js', 'js/match.js', 'js/streams.js', 'js/offline.js', 'js/favs.js', 'js/history.js', 'js/check.js', 'js/wrapped.js', 'js/onthisday.js', 'js/worldmap.js', 'js/world-shapes.js', 'js/money.js', 'js/heatmap.js', 'js/bingo.js', 'js/crowd.js', 'js/epmap.js', 'js/milestones.js', 'js/quiz.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const IMAGES = 'reel-log-images';
 const API = 'reel-log-tmdb';
 const API_MAX = 1500;

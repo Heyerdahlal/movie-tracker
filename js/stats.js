@@ -96,7 +96,7 @@ export function compute(period = 'all', today = new Date()) {
       minutes = plays * db.runtimeFor(snap, w.season);
     } else {
       plays = 1;
-      minutes = snap?.runtime || 0;
+      minutes = db.filmMinutes(snap);
       const before = (viewsBefore.get(w.movieId) || 0) + (s.library[w.movieId]?.seen ? 1 : 0);
       if (inPeriod(w)) { if (before > 0) rewatches++; else newMovies++; }
       viewsBefore.set(w.movieId, (viewsBefore.get(w.movieId) || 0) + 1);
@@ -125,7 +125,7 @@ export function compute(period = 'all', today = new Date()) {
       } else if (e.seen) {
         const x = t(key);
         newMovies++; // the undated view counts as the first one
-        x.minutes += s.movies[key]?.runtime || 0; x.plays += 1;
+        x.minutes += db.filmMinutes(s.movies[key]); x.plays += 1;
         undatedMovies++;
       }
     }

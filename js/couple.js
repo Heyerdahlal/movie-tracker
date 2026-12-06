@@ -561,7 +561,7 @@ function togetherFacts() {
   const films = all.filter((w) => !db.isTv(w.movieId));
   const eps = all.filter((w) => db.isTv(w.movieId));
   const epCount = (list) => list.reduce((n, w) => n + db.rangeSize(w.eps), 0);
-  const minutes = films.reduce((n, w) => n + (metaOf(w.movieId).runtime || 0), 0)
+  const minutes = films.reduce((n, w) => n + db.filmMinutes(metaOf(w.movieId)), 0)
     + eps.reduce((n, w) => { const m = metaOf(w.movieId); return n + db.rangeSize(w.eps) * (db.runtimeFor(m, w.season) || m.episodeRuntime || 0); }, 0);
   const byYear = new Map();
   for (const w of films) { const y = w.date.slice(0, 4); byYear.set(y, (byYear.get(y) || 0) + 1); }

@@ -17,7 +17,7 @@ const kr = (n) => `${Math.round(n).toLocaleString()} kr`;
 function minutesOf(w, s) {
   const snap = s.movies[w.movieId];
   if (db.isTv(w.movieId)) return db.rangeSize(w.eps) * db.runtimeFor(snap, w.season);
-  return snap?.runtime || 0;
+  return db.filmMinutes(snap);
 }
 
 // period: 'all' or a year like '2026'. today is for "months so far".

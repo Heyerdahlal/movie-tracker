@@ -163,6 +163,18 @@ function uid() {
   return (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 }
 
+// A film's length for hours and stats. When TMDB has no runtime for a film
+// you have seen, a typical feature length is used rather than 0, so hours
+// aren't undercounted. (A film not out yet simply has none.)
+export const TYPICAL_FILM = 105;
+export function filmMinutes(m) {
+  if (!m || m.id == null) return 0;
+  if (m.runtime) return m.runtime;
+  if (m.partial) return 0;
+  const today = new Date().toISOString().slice(0, 10);
+  return m.releaseDate && m.releaseDate > today ? 0 : TYPICAL_FILM;
+}
+
 export const isTv = (key) => String(key).startsWith('tv:');
 export const showKey = (id) => (isTv(id) ? String(id) : `tv:${id}`);
 export const tmdbIdOf = (key) => String(key).replace(/^tv:/, '');
@@ -598,9 +610,9 @@ export function counts(today = new Date()) {
   let minutes = 0;
   const movieWatches = state.watches.filter((w) => !isTv(w.movieId));
   const tvWatches = state.watches.filter((w) => isTv(w.movieId));
-  for (const w of movieWatches) minutes += state.movies[w.movieId]?.runtime || 0;
+  for (const w of movieWatches) minutes += filmMinutes(state.movies[w.movieId]);
   // "Seen it" is a viewing of its own (a dated watch after it shows as a rewatch).
-  for (const id of watched) if (state.library[id]?.seen) minutes += state.movies[id]?.runtime || 0;
+  for (const id of watched) if (state.library[id]?.seen) minutes += filmMinutes(state.movies[id]);
   const movieMinutes = minutes;
   const tvMin = tvMinutes();
   const rated = Object.entries(state.library).filter(([, e]) => e.rating);

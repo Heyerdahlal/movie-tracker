@@ -209,7 +209,7 @@ export async function season(id, n) {
   const k = `${id}/${n}`;
   if (seasonCache.has(k)) return seasonCache.get(k);
   const s = await get(`/tv/${id}/season/${n}`);
-  const eps = (s.episodes || []).map((e) => ({ n: e.episode_number, name: e.name, airDate: e.air_date || null, runtime: e.runtime || 0 }));
+  const eps = (s.episodes || []).map((e) => ({ n: e.episode_number, name: e.name, airDate: e.air_date || null, runtime: e.runtime || 0, vote: e.vote_average || 0, votes: e.vote_count || 0 }));
   const rts = eps.map((e) => e.runtime).filter(Boolean);
   const out = { n: Number(n), name: s.name, episodes: eps, runtime: rts.length ? Math.round(rts.reduce((a, b) => a + b, 0) / rts.length) : 0 };
   seasonCache.set(k, out);

@@ -49,13 +49,15 @@ export function logProblems(state, today = todayStr()) {
     if (seen.has(k)) add('Logged twice', `${title(w.movieId)} on ${w.date}${w.kind === 'tv' ? ` (season ${w.season}, episodes ${w.eps})` : ''}`, w.movieId);
     else seen.set(k, w);
   }
-  const keys = new Set([...s.watches.map((w) => w.movieId), ...Object.entries(s.library).filter(([, e]) => e.seen || e.watchlist || e.rating || Object.values(e.eps || {}).some((v) => v.r)).map(([k]) => k)]);
+  // Titles you have seen. Watchlist titles are left out: a film that isn't out
+  // yet has no runtime or cast, and that's fine.
+  const keys = new Set([...s.watches.map((w) => w.movieId), ...Object.entries(s.library).filter(([, e]) => e.seen || e.rating || Object.values(e.eps || {}).some((v) => v.r)).map(([k]) => k)]);
   for (const k of keys) {
     const m = s.movies[k];
     if (!m) add('No details', `A title (${k}) has no details saved, so it shows as "Unknown"`, k);
     else if (m.partial) add('Details still loading', `${m.title}: runtime and cast not filled in yet, so hours leave it out`, k);
     else if (db.isTv(k) && !(m.seasons || []).length) add('No episode list', `${m.title}: the season list never loaded`, k);
-    else if (!db.isTv(k) && !m.runtime) add('No runtime', `${m.title}: TMDB has no runtime, so it adds 0 hours`, k);
+    else if (!db.isTv(k) && !m.runtime && !(m.releaseDate && m.releaseDate > today)) add('No runtime', `${m.title}: TMDB has no runtime, so it counts as a typical ${db.TYPICAL_FILM} minutes`, k);
   }
   for (const [k, e] of Object.entries(s.library)) if (e.rating != null && (e.rating < 0.25 || e.rating > 5)) add('Odd rating', `${title(k)} has a rating outside 0.5 to 10`, k);
   return out;

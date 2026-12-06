@@ -904,3 +904,75 @@ progress { width: 100%; }
 .wr-tap.next { right: 0; width: 70%; }
 .wr-actions { margin: 12px 0 6px; justify-content: center; }
 .btn:disabled { opacity: .5; cursor: default; }
+
+/* ---- Update ready ---- */
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px); z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; border-radius: var(--radius); background: #22264a; border: 1px solid #3b4280; box-shadow: 0 8px 24px rgba(0,0,0,.4); max-width: 560px; margin: 0 auto; }
+.update-bar .btn { flex: none; }
+
+/* ---- Year heatmap ---- */
+.hm-scroll { overflow-x: auto; padding-bottom: 4px; }
+.hm-months { display: grid; grid-template-columns: repeat(54, 12px); column-gap: 2px; font-size: 0.68rem; color: var(--muted); height: 14px; }
+.hm-months span { white-space: nowrap; }
+.hm-grid { display: flex; gap: 2px; }
+.hm-col { display: flex; flex-direction: column; gap: 2px; }
+.hm-grid i, .hm-legend i { display: block; width: 12px; height: 12px; border-radius: 3px; background: #262a35; cursor: pointer; }
+.hm-legend i { display: inline-block; vertical-align: -2px; cursor: default; }
+.hm-grid i.hm-out { background: transparent; cursor: default; }
+.hm-grid i.hm-future { opacity: .4; }
+i.hm-1 { background: #5a4520 !important; } i.hm-2 { background: #9a7428 !important; } i.hm-3 { background: #d39b30 !important; } i.hm-4 { background: #ffd27a !important; }
+.hm-grid i.sel { outline: 2px solid #fff; outline-offset: 1px; }
+.hm-day { margin-top: 8px; }
+
+/* ---- Movie bingo ---- */
+.bingo { display: grid; gap: 6px; margin: 10px 0; }
+.bingo-4 { grid-template-columns: repeat(4, 1fr); }
+.bingo-5 { grid-template-columns: repeat(5, 1fr); }
+.bsq { position: relative; aspect-ratio: 1; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 0.72rem; line-height: 1.2; padding: 6px; display: grid; place-items: center; text-align: center; cursor: pointer; overflow: hidden; }
+.bingo-5 .bsq { font-size: 0.64rem; padding: 4px; }
+.bsq.on { background: linear-gradient(160deg, #5a4520, #3a2d10); border-color: var(--accent); }
+.bsq.free { background: var(--surface-2); color: var(--muted); }
+.bsq.open { outline: 2px solid var(--accent); }
+.bmark { position: absolute; top: 3px; right: 5px; font-style: normal; color: var(--accent); font-weight: 800; }
+.bher { position: absolute; bottom: 3px; right: 4px; width: 16px; height: 16px; border-radius: 50%; background: var(--tv, #7b6cff); color: #fff; font-style: normal; font-size: 0.62rem; font-weight: 700; display: grid; place-items: center; }
+.bingo-score { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
+.bingo-score b { font-size: 1.3rem; color: var(--accent); }
+.bingo-word { letter-spacing: .05em; }
+.bingo-detail { min-height: 2.6em; }
+
+/* ---- Episode heatmap ---- */
+.ep-map-link { margin-top: 8px; display: inline-block; }
+.ep-scroll { overflow-x: auto; }
+.ep-map { border-collapse: separate; border-spacing: 3px; }
+.ep-map th { font-size: 0.75rem; color: var(--muted); padding-right: 6px; text-align: right; white-space: nowrap; }
+.ep-map td { padding: 0; }
+.ep { position: relative; width: 34px; height: 30px; border-radius: 6px; border: 0; font-size: 0.68rem; font-weight: 700; color: #111; cursor: pointer; padding: 0; }
+.ep i { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.ep.sel { outline: 2px solid #fff; }
+.ep-none, .ep-legend .ep-none { background: #3a3f4d; color: var(--muted); }
+.ep-future { background: transparent; border: 1px dashed var(--line); }
+.ep-low { background: #c0453d; } .ep-6 { background: #d9773a; } .ep-7 { background: #e0b440; } .ep-75 { background: #b9cf4a; } .ep-8 { background: #6cc75a; } .ep-85 { background: #36ad6a; } .ep-9 { background: #2a8bd1; color: #fff; }
+.ep-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin: 0 2px 0 8px; }
+
+/* ---- People leaderboard ---- */
+.people-board { padding-left: 24px; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.people-board li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.people-board li b { color: var(--accent); }
+.people-board .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; display: block; }
+.people-board .bar i { display: block; height: 100%; background: var(--accent); }
+.people-board .muted { grid-column: 1 / -1; }
+
+/* ---- Guess the film ---- */
+.quiz h2 { margin: 6px 0 12px; }
+.quiz-poster { width: 90px; float: right; margin-left: 12px; border-radius: 8px; }
+.quiz-options { display: grid; gap: 8px; grid-template-columns: 1fr; clear: both; }
+.quiz-options.with-posters { grid-template-columns: repeat(2, 1fr); }
+.quiz-opt { display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--surface-2); border: 2px solid var(--line); border-radius: 12px; padding: 10px; color: var(--text); cursor: pointer; text-align: center; }
+.quiz-opt .poster { width: 80px; border-radius: 6px; }
+.quiz-opt.right { border-color: var(--good); background: #173a2a; }
+.quiz-opt.wrong { border-color: var(--danger); background: #3a1a1a; }
+.quiz-opt:disabled { cursor: default; }
+.quiz-score b { font-size: 3rem; color: var(--accent); }
+
+/* ---- You vs the crowd ---- */
+.crowd-mini .up { color: var(--good); font-weight: 700; }
+.crowd-mini .down { color: var(--danger); font-weight: 700; }
