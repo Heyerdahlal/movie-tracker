@@ -504,7 +504,7 @@ function pickTab(view, params, rerender) {
     <div class="row pick-go"><button type="button" class="btn primary big" id="pickGo" ${list.length ? '' : 'disabled'}>${cur ? 'Pick again' : 'Pick for us'}</button><span class="muted small">${plural(list.length, 'match', 'matches')}</span></div>
     ${card}
     <div class="filter-row" role="group" aria-label="From">${Object.entries(POOLS).map(([k, v]) => chip('pool', k, k === 'theirs' ? `${name}'s list` : v, pick.pool === k)).join('')}</div>
-    <div class="filter-row" role="group" aria-label="Kind">${[['movie', 'Movies'], ['tv', 'Shows'], ['all', 'Both']].map(([k, v]) => chip('kind', k, v, pick.kind === k)).join('')}
+    <div class="filter-row" role="group" aria-label="Kind">${[['movie', 'Films'], ['tv', 'Shows'], ['all', 'Both']].map(([k, v]) => chip('kind', k, v, pick.kind === k)).join('')}
       ${chip('fresh', '1', 'New to both of us', pick.fresh)}</div>
     <div class="filter-row" role="group" aria-label="Length">${Object.entries(LENGTHS).map(([k, v]) => chip('len', k, pick.kind === 'tv' && k !== '0' ? v.replace('Under', 'Episodes under') : v, String(pick.len) === k)).join('')}</div>
     ${genres.length ? `<div class="filter-row" role="group" aria-label="Genre">${chip('genre', '', 'Any genre', !pick.genre)}${genres.map((g) => chip('genre', g, esc(g), pick.genre === g)).join('')}</div>` : ''}

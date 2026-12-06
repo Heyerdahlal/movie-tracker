@@ -6,18 +6,12 @@
 // Worked out from both diaries, so nothing new is saved.
 
 import * as db from './db.js';
-import * as stats from './stats.js';
 import * as partner from './partner.js';
 import { app, esc, fmtMonth, plural } from './ui.js';
 
 const MAX_MONTHS = 36;
 const monthOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const prevMonth = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
-
-// One side's numbers for a month, from stats.compute.
-export function line(r) {
-  return { minutes: Math.round(r.totals.minutes), titles: r.totals.movies + r.totals.shows, episodes: r.totals.episodes };
-}
 
 // Who won: 'me', 'them' or 'tie', plus which rounds each took.
 export function judge(me, them) {
@@ -34,19 +28,42 @@ let memo = null;
 let version = 0;
 db.onChange(() => { version++; });
 
+// Each month's numbers for one log, in one pass over the diary (fast even
+// with decades of entries). Same counting as Stats: dated entries only.
+export function byMonth(state) {
+  const out = new Map();
+  for (const w of state?.watches || []) {
+    if (!w.date) continue;
+    const k = w.date.slice(0, 7);
+    const cur = out.get(k) || { minutes: 0, keys: new Set(), episodes: 0 };
+    const snap = state.movies?.[w.movieId];
+    if (db.isTv(w.movieId)) {
+      const n = db.rangeSize(w.eps);
+      cur.episodes += n;
+      cur.minutes += n * db.runtimeFor(snap, w.season);
+    } else cur.minutes += db.filmMinutes(snap);
+    cur.keys.add(w.movieId);
+    out.set(k, cur);
+  }
+  const done = new Map();
+  for (const [k, v] of out) done.set(k, { minutes: Math.round(v.minutes), titles: v.keys.size, episodes: v.episodes });
+  return done;
+}
+const ZERO = { minutes: 0, titles: 0, episodes: 0 };
+
 // All months from the first diary entry either of you has, newest first.
 export function months(today = new Date()) {
   const theirs = partner.log();
   if (!partner.isOn() || !theirs) return [];
   if (memo && memo.v === version && memo.theirs === theirs && memo.day === today.toDateString()) return memo.out;
   const now = monthOf(today);
+  const mine = byMonth(db.getState()), them = db.withState(theirs, () => byMonth(db.getState()));
   const starts = [firstMonth(db.getState()), firstMonth(theirs)].filter(Boolean).sort();
   const out = [];
   if (starts.length) {
     for (let m = now; out.length < MAX_MONTHS && m >= starts[0]; m = prevMonth(m)) {
-      const me = line(stats.compute(m, today));
-      const them = line(db.withState(theirs, () => stats.compute(m, today)));
-      out.push({ month: m, me, them, current: m === now, ...judge(me, them) });
+      const a = mine.get(m) || ZERO, b = them.get(m) || ZERO;
+      out.push({ month: m, me: a, them: b, current: m === now, ...judge(a, b) });
     }
   }
   memo = { v: version, theirs, day: today.toDateString(), out };
@@ -79,7 +96,7 @@ const hours = (min) => `${(min / 60).toFixed(min >= 600 ? 0 : 1)} h`;
 export function showdownView(view) {
   const render = () => {
     if (!partner.isOn()) {
-      app.innerHTML = `<h1>Monthly showdown</h1><section class="empty-hero"><p>The showdown needs shared viewing. Set it up in <a href="#/settings">Settings</a>, under Shared viewing.</p></section>`;
+      app.innerHTML = `<h1>Monthly showdown</h1><section class="empty-hero"><p>The showdown needs shared viewing. Set it up in <a href="#/settings">Settings → Shared viewing</a>.</p></section>`;
       return;
     }
     if (!partner.log()) {

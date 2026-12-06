@@ -196,7 +196,7 @@ export function browse(view, _, params) {
       <p class="muted small lead">Tap <b>Seen</b> on everything you've watched. No dates needed, it all counts toward your totals.</p>
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
       <div class="tabs" role="tablist">
-        <a role="tab" href="#/browse?k=movie" class="${kind === 'movie' ? 'sel' : ''}" aria-selected="${kind === 'movie'}">Movies</a>
+        <a role="tab" href="#/browse?k=movie" class="${kind === 'movie' ? 'sel' : ''}" aria-selected="${kind === 'movie'}">Films</a>
         <a role="tab" href="#/browse?k=tv" class="${kind === 'tv' ? 'sel' : ''}" aria-selected="${kind === 'tv'}">Shows</a>
       </div>
       <div class="filter-row lens-row" role="group" aria-label="List">${Object.entries(LENSES[kind]).map(([k, v]) => `<button type="button" class="chip ${k === lensKey ? 'sel' : ''}" data-lens="${k}" aria-pressed="${k === lensKey}">${esc(v.label)}</button>`).join('')}</div>
@@ -512,7 +512,7 @@ export function personView(view, id, params) {
         <div><h1>${esc(p.name)}</h1><p class="muted small">${esc(p.department)}${life ? ` · ${esc(life)}` : ''}</p></div>
       </div>
       ${Object.values(counts).filter(Boolean).length > 1 ? `<div class="tabs" role="tablist">${Object.entries(roleNames).filter(([r]) => counts[r]).map(([r, label]) => `<a role="tab" href="#/person/${id}?r=${r}&k=${kind}" class="${r === role ? 'sel' : ''}" aria-selected="${r === role}">${label} <span class="count">${counts[r]}</span></a>`).join('')}</div>` : ''}
-      <div class="filter-row">${['movie', 'tv'].filter((k) => lists[k].all.length).map((k) => `<a class="chip ${k === kind ? 'sel' : ''}" href="#/person/${id}?r=${role}&k=${k}">${k === 'movie' ? 'Movies' : 'Shows'} ${lists[k].all.length}</a>`).join('')}</div>
+      <div class="filter-row">${['movie', 'tv'].filter((k) => lists[k].all.length).map((k) => `<a class="chip ${k === kind ? 'sel' : ''}" href="#/person/${id}?r=${role}&k=${k}">${k === 'movie' ? 'Films' : 'Shows'} ${lists[k].all.length}</a>`).join('')}</div>
       <section class="panel">${progressLine(items, kind === 'movie' ? 'films' : 'shows')}
         <div class="row">
           ${kind === 'movie' ? `<button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button>` : ''}

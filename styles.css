@@ -1036,3 +1036,13 @@ body.festive::before {
 }
 @keyframes snow { from { background-position: 0 0; } to { background-position: 40px 220px; } }
 @media (prefers-reduced-motion: reduce) { body.festive::before { animation: none; } }
+
+/* Fun & games button on Home, and Choose your Home */
+.quick a.wide { grid-column: 1 / -1; }
+.layout-list { list-style: none; padding: 0; margin: 12px 0 20px; display: grid; gap: 6px; }
+.layout-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
+.layout-list li.off { opacity: .55; }
+.layout-list .check { flex: 1; display: flex; gap: 8px; align-items: flex-start; }
+.layout-move { display: flex; gap: 4px; }
+.layout-move .chip { min-width: 40px; }
+.layout-list .check input { flex: none; margin-top: 3px; }

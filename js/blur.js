@@ -105,7 +105,7 @@ export function blurView(view, _, params) {
     const tabs = `<div class="filter-row" role="group">${[['daily', 'Daily round'], ['free', 'Free play']].map(([k, l]) => `<button type="button" class="chip ${mode === k ? 'sel' : ''}" data-m="${k}">${l}</button>`).join('')}</div>`;
     if (!game) {
       app.innerHTML = `<h1>Blurry poster</h1>${tabs}
-        <p class="muted small lead">A poster from ${mode === 'daily' && both ? `your and ${esc(partner.name())}'s logs` : 'your log'} starts blurred and sharpens over ${SECONDS} seconds. Pick the title: the sooner, the more points. ${ROUNDS} rounds.${mode === 'daily' ? ` The daily round is the same for both of you, and only your first go counts.` : ''}</p>
+        <p class="muted small lead">A poster from ${mode === 'daily' && both ? `your and ${esc(partner.name())}'s logs` : 'your log'} starts blurred and sharpens over ${SECONDS} seconds. Pick the title: the sooner, the more points. ${ROUNDS} rounds.${mode === 'daily' ? (both ? ` The daily round is the same for both of you, and only your first go counts.` : ' Only your first go of the day counts.') : ''}</p>
         ${mode === 'daily' && playedToday ? `<section class="panel center"><p>You scored <b>${playedToday.score}</b> today.${theirScores()[today()] ? ` ${esc(partner.name())}: <b>${theirScores()[today()].score}</b>.` : both ? ` Waiting for ${esc(partner.name())}.` : ''}</p><p class="muted small">A new round tomorrow. Try free play meanwhile.</p></section>` : `<button type="button" class="btn primary" id="go">Start</button>`}
         ${scoreboard()}`;
     } else if (!game.list.length) {
