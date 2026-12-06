@@ -32,6 +32,12 @@ import * as wrapped from './wrapped.js';
 import * as onThisDay from './onthisday.js';
 import * as worldmap from './worldmap.js';
 import * as money from './money.js';
+import * as heatmap from './heatmap.js';
+import * as bingo from './bingo.js';
+import * as crowd from './crowd.js';
+import * as epmap from './epmap.js';
+import * as milestones from './milestones.js';
+import * as quiz from './quiz.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow, trailerButton } from './ui.js';
 
 
@@ -45,11 +51,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats', bingo: 'home', crowd: 'stats', eps: '', people: 'stats', quiz: 'home' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   const restoreScroll = nav.beforeRoute(name);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView, bingo: bingo.bingoView, crowd: crowd.crowdView, eps: epmap.epMapView, people: milestones.peopleView, quiz: quiz.quizView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -163,6 +169,10 @@ function home(view) {
         <a href="#/recap"><b>Monthly recap</b><span>${recap.homeLine()}</span></a>
         <a href="#/order"><b>Watch order</b><span>${order.homeLine()}</span></a>
         <a href="#/map"><b>World map</b><span>${worldmap.byCountry(db.getState(), year).size} countries this year</span></a>
+        <a href="#/bingo"><b>Movie bingo</b><span>${esc(bingo.homeLine())}</span></a>
+        <a href="#/quiz"><b>Guess the film</b><span>A quiz from your own logs</span></a>
+        <a href="#/crowd"><b>You vs the crowd</b><span>${esc(crowd.homeLine())}</span></a>
+        <a href="#/people"><b>Most watched people</b><span>${esc(milestones.homeLine())}</span></a>
       </nav>
       <nav class="quick" aria-label="More ways to log">
         <a href="#/browse"><b>Catch up</b><span>Tap through the biggest films and shows</span></a>
@@ -620,6 +630,7 @@ function show(view, id, params) {
             <p class="facts">${[plural(m.numberOfSeasons || (m.seasons || []).filter((x) => x.n > 0).length, 'season'), m.numberOfEpisodes ? plural(m.numberOfEpisodes, 'episode') : '', m.episodeRuntime ? `~${m.episodeRuntime}m` : '', ...(m.genres || [])].filter(Boolean).map(esc).join(' · ')}</p>
             <p class="facts">${[...(m.networks || []), m.status && m.status !== 'Returning Series' ? m.status : m.nextAir?.date ? `Next episode ${fmtDate(m.nextAir.date)}` : ''].filter(Boolean).map(esc).join(' · ')} ${langTag(m.originalLanguage)}</p>
             ${trailerButton(m)}
+            <a class="chip ep-map-link" href="#/eps/${esc(String(m.id))}">▦ Episode ratings</a>
           </div>
         </div>
         <div id="alertBox"></div>
@@ -1272,7 +1283,7 @@ function statsView(view, _, params) {
       ${periodChips(period)}
       ${!r.all ? `<a class="review-link" href="#/review/${period}">✨ Your ${period} in review</a>` : `<a class="review-link" href="#/badges">🏅 Badges · ${badges.summaryLine()}</a>`}
       <a class="review-link" href="#/recap">🗓 Monthly recap · ${esc(recap.homeLine())}</a>
-      ${!r.all ? `<a class="review-link" href="#/wrapped/${period}">🎁 ${period} Wrapped: your year as a story</a>` : ''}
+      ${!r.all && wrapped.isOpen(period) ? `<a class="review-link" href="#/wrapped/${period}">🎁 ${period} Wrapped: your year as a story</a>` : ''}
       ${empty ? `<section class="empty-hero"><p>${r.all ? 'Log a movie or an episode and your numbers start here.' : `Nothing logged with a date in ${period} yet.`}</p></section>` : `
       <section class="hero-stats">
         <div class="big-num"><b>${fmtHours(t.minutes)}</b><span>hours watched${r.all ? '' : ` in ${period}`}</span></div>
@@ -1289,6 +1300,8 @@ function statsView(view, _, params) {
           <div class="split-labels"><span><i class="sw movie"></i>Movies ${hoursText(t.movieMinutes)} · ${split}%</span><span><i class="sw tv"></i>Shows ${hoursText(t.tvMinutes)} · ${100 - split}%</span></div>
         </div>
       </section>
+
+      ${heatmap.panel(r.all ? String(new Date().getFullYear()) : period)}
 
       ${r.all ? timeStats.timePanel(t.minutes) : ''}
 
@@ -1343,6 +1356,7 @@ function statsView(view, _, params) {
       `}`;
     bindTips(app);
     bindGoals(app);
+    heatmap.bind(app, r.all ? String(new Date().getFullYear()) : period);
   };
   view.refresh = render;
   render();
@@ -1466,7 +1480,7 @@ function review(view, year, params) {
         ${r.first ? card(esc(name(r.first.key)), `opened your year on ${fmtDate(r.first.date)}`) : ''}
         ${r.last ? card(esc(name(r.last.key)), `is the latest, on ${fmtDate(r.last.date)}`) : ''}
       </div>
-      <p class="center"><a class="btn primary" href="#/wrapped/${year}">🎁 Play your ${year} Wrapped</a> <a class="btn" href="#/stats?p=${year}">See every ${year} stat</a></p>
+      <p class="center">${wrapped.isOpen(year) ? `<a class="btn primary" href="#/wrapped/${year}">🎁 Play your ${year} Wrapped</a> ` : ''}<a class="btn" href="#/stats?p=${year}">See every ${year} stat</a></p>
     </div>`;
   };
   view.refresh = render;
@@ -1648,6 +1662,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 db.onChange(() => alerts.badge());
 alerts.badge();
 badges.start();
+milestones.start();
 // Collections finished without being tracked are found in the background.
 browseUi.onCollectionsFound((found) => {
   if (found.length) toast(found.length === 1 ? `🏁 Collection complete: ${found[0].name}` : `🏁 ${found.length} collections complete, see Library → Collections`);
@@ -1661,6 +1676,26 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 streams.onUpdate(() => { if (current?.name === 'home') current.refresh?.(); });
 match.start();
 
+// Updates: the app loads its newest version whenever it starts with a
+// connection. A phone often keeps the app open in the background for days,
+// though, so it also checks when it comes back into view, and says so when a
+// new version has arrived: one tap reloads into it.
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    setInterval(() => reg.update().catch(() => {}), 6 * 3600e3);
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) showUpdateReady(); });
+}
+
+function showUpdateReady() {
+  if (document.getElementById('updateBar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updateBar';
+  bar.className = 'update-bar';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = '<span>✨ A new version of Reel Log is ready.</span><button type="button" class="btn primary">Update now</button>';
+  bar.querySelector('button').onclick = async () => { await db.flush().catch(() => {}); location.reload(); };
+  document.body.appendChild(bar);
 }

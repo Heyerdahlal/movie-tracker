@@ -15,10 +15,18 @@ import * as tmdb from './tmdb.js';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const COLORS = [['#3a2d10', '#14161c'], ['#1d2a44', '#14161c'], ['#3b1d3a', '#14161c'], ['#123528', '#14161c'], ['#3d1f17', '#14161c'], ['#22264a', '#14161c']];
 
-// Home card: from 1 December to 15 January, for the year that is ending or just ended.
+// A year's Wrapped opens on 26 December, when the year is all but done.
+export const OPENS = { month: 11, day: 26 };
+export function isOpen(year, today = new Date()) {
+  const y = Number(year), now = today.getFullYear();
+  if (y < now) return true;
+  return y === now && today.getMonth() === OPENS.month && today.getDate() >= OPENS.day;
+}
+
+// Home card: from 26 December to the end of January, for the year that is ending or just ended.
 export function wrappedYear(today = new Date()) {
-  if (today.getMonth() === 11) return String(today.getFullYear());
-  if (today.getMonth() === 0 && today.getDate() <= 15) return String(today.getFullYear() - 1);
+  if (isOpen(today.getFullYear(), today)) return String(today.getFullYear());
+  if (today.getMonth() === 0) return String(today.getFullYear() - 1);
   return '';
 }
 
@@ -182,7 +190,11 @@ async function saveSlide(sl, i, n, who, year) {
 // ---- The story view --------------------------------------------------------------
 
 export function wrappedView(view, yearArg, params) {
-  const year = /^\d{4}$/.test(yearArg || '') ? yearArg : wrappedYear() || String(new Date().getFullYear());
+  const year = /^\d{4}$/.test(yearArg || '') ? yearArg : wrappedYear() || String(new Date().getFullYear() - 1);
+  if (!isOpen(year)) {
+    app.innerHTML = `<h1>${esc(year)} Wrapped</h1><section class="empty-hero"><p>🎁 Your ${esc(year)} Wrapped opens on 26 December, when the year is nearly done. Keep logging!</p><p><a href="#/review/${esc(year)}">See ${esc(year)} so far</a></p></section>`;
+    return;
+  }
   const forPartner = params?.get('who') === 'partner' && partner.isOn() && partner.log();
   const who = forPartner ? partner.name() : '';
   const list = forPartner ? db.withState(partner.log(), () => slides(year, who)) : slides(year);

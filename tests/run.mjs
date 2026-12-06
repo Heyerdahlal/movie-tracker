@@ -46,7 +46,7 @@ async function test(name, fn) {
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // A fresh app with its own storage, pretend services, and (optionally) a log in the cloud.
-async function open({ log = sampleLog(), cloud = true, partner = false, hash = '#/' } = {}) {
+async function open({ log = sampleLog(), cloud = true, partner = false, hash = '#/', now = null } = {}) {
   const gh = new FakeGitHub();
   if (cloud && log) gh.seed(`${ME}/reel-log.json`, JSON.stringify({ app: 'movie-tracker', ...log }));
   if (partner) gh.seed(`${HER}/reel-log.json`, JSON.stringify({ app: 'movie-tracker', ...partnerLog() }));
@@ -72,6 +72,7 @@ async function open({ log = sampleLog(), cloud = true, partner = false, hash = '
     if (withPartner) { localStorage.setItem('partner', JSON.stringify({ name: 'Anne', repo: her, token: 'read-code' })); localStorage.setItem('partnerAt', '2026-01-01T00:00:00.000Z'); }
   }, { me: ME, her: HER, withPartner: partner });
   const page = await context.newPage();
+  if (now) await page.clock.setFixedTime(now);
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors.push(`console: ${m.text()}`); });
   page.on('dialog', (d) => d.accept());
@@ -100,7 +101,8 @@ await test('every page opens without errors', async () => {
   const a = await open({ partner: true });
   const routes = ['#/', '#/search?q=parasite', '#/diary', '#/library', '#/watchlist', '#/library/shows', '#/library/collections', '#/library/lists', '#/favs',
     '#/stats', `#/stats?p=${YEAR}`, `#/review/${YEAR}`, '#/recap', '#/badges', '#/settings', '#/movie/1', '#/show/10', '#/browse', '#/foryou', '#/recs',
-    '#/calendar', '#/tonight', '#/rewatch', '#/rank', '#/order', '#/together', '#/history', '#/check', `#/wrapped/${YEAR}`, `#/wrapped/${YEAR}?who=partner`, '#/map', '#/map?y=all'];
+    '#/calendar', '#/tonight', '#/rewatch', '#/rank', '#/order', '#/together', '#/history', '#/check', `#/wrapped/${YEAR}`, `#/wrapped/${YEAR}?who=partner`, '#/map', '#/map?y=all',
+    '#/bingo', `#/bingo?p=${YEAR}`, '#/crowd', '#/eps/10', '#/people', '#/people?r=directing', '#/quiz'];
   for (const r of routes) {
     await go(a.page, r);
     await a.page.waitForTimeout(150);
@@ -303,8 +305,20 @@ await test('money stats: ticket prices and cost per hour', async () => {
   await a.close();
 });
 
+await test('Wrapped stays closed until 26 December', async () => {
+  const a = await open({ now: new Date(TODAY.getFullYear(), 11, 6, 12) });
+  await go(a.page, `#/wrapped/${YEAR}`);
+  const t = await text(a.page);
+  assert(/opens on 26 December/.test(t), `should say it opens later: ${t.slice(0, 200)}`);
+  await go(a.page, '#/');
+  assert(!(await a.page.$('.wrapped-link')), 'no Wrapped card on Home yet');
+  const opens = await a.page.evaluate(async (y) => { const w = await import('/js/wrapped.js'); return [w.isOpen(y, new Date(Number(y), 11, 26)), w.isOpen(y, new Date(Number(y), 11, 25)), w.wrappedYear(new Date(Number(y) + 1, 0, 10))]; }, YEAR);
+  assert(opens[0] === true && opens[1] === false && opens[2] === YEAR, JSON.stringify(opens));
+  await a.close();
+});
+
 await test('Wrapped: slides for you and your partner, and a picture can be made', async () => {
-  const a = await open({ partner: true });
+  const a = await open({ partner: true, now: new Date(TODAY.getFullYear(), 11, 27, 12) });
   await a.page.waitForTimeout(800);
   await go(a.page, `#/wrapped/${YEAR}`);
   await a.page.waitForSelector('.wr-slide');
@@ -340,6 +354,108 @@ await test('the app check finds problems in a log and checks every hand-picked t
   const t = await text(a.page);
   assert(/titles? and \d+ people checked/.test(t), `report should show: ${t.slice(0, 300)}`);
   noErrors(a.errors, 'check');
+  await a.close();
+});
+
+await test('a seen film with no runtime counts as a typical length, one not out yet does not', async () => {
+  const a = await open();
+  const r = await a.page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    const c = await import('/js/check.js');
+    return { seen: db.filmMinutes(db.getMovie('7')), soon: db.filmMinutes(db.getMovie('8')), problems: c.logProblems(db.getState()).map((x) => x.text) };
+  });
+  assert(r.seen === 105 && r.soon === 0, JSON.stringify(r));
+  assert(!r.problems.some((t) => /Coming Soon/.test(t)), `a film not out yet should not be flagged: ${r.problems}`);
+  await a.close();
+});
+
+await test('year heatmap colours days and shows what a day held', async () => {
+  const a = await open();
+  await go(a.page, `#/stats?p=${YEAR}`);
+  const lit = await a.page.$$eval('#heatmap [data-day]:not(.hm-0)', (els) => els.length);
+  assert(lit >= 3, `expected at least 3 coloured days, got ${lit}`);
+  await a.page.click('#heatmap .hm-grid i.hm-2, #heatmap .hm-grid i.hm-1, #heatmap .hm-grid i.hm-3, #heatmap .hm-grid i.hm-4');
+  const t = await a.page.$eval('#heatmap', (e) => e.innerText);
+  assert(/Parasite|Dune|Crash Landing/.test(t), `tapping a day lists it: ${t.slice(-200)}`);
+  noErrors(a.errors, 'heatmap');
+  await a.close();
+});
+
+await test('bingo ticks squares from the diary, same card for both', async () => {
+  const a = await open({ partner: true });
+  const r = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js');
+    const ym = new Date().toISOString().slice(0, 7);
+    const c1 = b.card(ym).squares.map((x) => x.id), c2 = b.card(ym).squares.map((x) => x.id);
+    // A made-up month where every kind of square can tick.
+    const st = { movies: { 1: { id: 1, title: 'A', year: '1965', genres: ['Horror'], runtime: 80, originalLanguage: 'ko', countries: ['KR'] } }, library: {}, watches: [{ id: 'x', movieId: '1', date: '2030-05-03', where: 'cinema', with: ['Anne'], rating: 5 }] };
+    const all = Object.fromEntries(b.SQUARES.filter((s) => s.test).map((s) => [s.id, !!s.test({ w: st.watches[0], m: st.movies[1] }, { buddy: 'Anne', year: '2030' })]));
+    return { same: c1.join() === c2.join(), n: c1.length, year: b.card('2030').squares.length, all };
+  });
+  assert(r.same && r.n === 16 && r.year === 25, JSON.stringify(r));
+  for (const id of ['cinema', 'together', 'classic', 'horror', 'short', 'ten', 'asia']) assert(r.all[id], `square ${id} should tick`);
+  await go(a.page, '#/bingo');
+  const t = await text(a.page);
+  assert(/of 16/.test(t) && /Anne/.test(t), t.slice(0, 300));
+  noErrors(a.errors, 'bingo');
+  await a.close();
+});
+
+await test('you vs the crowd lists guilty pleasures', async () => {
+  const a = await open();
+  await go(a.page, '#/crowd');
+  const t = await text(a.page);
+  // Spirited Away 10 vs 7.5 crowd: a guilty pleasure by 2.5.
+  assert(/Guilty pleasures/i.test(t) && /Spirited Away/.test(t) && /\+2\.5/.test(t), t.slice(0, 500));
+  noErrors(a.errors, 'crowd');
+  await a.close();
+});
+
+await test('episode heatmap colours episodes and marks seen ones', async () => {
+  const a = await open();
+  await go(a.page, '#/eps/10');
+  await a.page.waitForSelector('.ep-map [data-ep]', { timeout: 8000 });
+  const r = await a.page.$$eval('.ep-map [data-ep]', (els) => ({ n: els.length, seen: els.filter((e) => e.querySelector('i')).length, colours: new Set(els.map((e) => e.className.split(' ')[1])).size }));
+  assert(r.n === 16 && r.seen === 10 && r.colours >= 4, JSON.stringify(r));
+  noErrors(a.errors, 'episode map');
+  await a.close();
+});
+
+await test('people milestones: leaderboard and a toast when a step is passed', async () => {
+  const a = await open();
+  const r = await a.page.evaluate(async () => {
+    const m = await import('/js/milestones.js');
+    const list = [{ id: 1, role: 'acting', name: 'X', count: 25 }, { id: 2, role: 'acting', name: 'Y', count: 9 }];
+    return { steps: [m.stepOf(9), m.stepOf(10), m.stepOf(26), m.nextStep(26)], up: m.newlyReached(list, { 'acting:1': 10 }).map((p) => p.name) };
+  });
+  assert(r.steps.join() === '0,10,25,50' && r.up.join() === 'X', JSON.stringify(r));
+  await go(a.page, '#/people');
+  const t = await text(a.page);
+  assert(/Actor A/.test(t), t.slice(0, 300));
+  noErrors(a.errors, 'people');
+  await a.close();
+});
+
+await test('guess the film: ten questions with one right answer each', async () => {
+  const a = await open({ partner: true });
+  await a.page.waitForTimeout(800);
+  await go(a.page, '#/quiz');
+  await a.page.waitForSelector('.quiz-opt');
+  for (let i = 0; i < 12; i++) {
+    const opt = await a.page.$('.quiz-opt:not([disabled])');
+    if (!opt) break;
+    await opt.click();
+    await a.page.click('#next');
+  }
+  const t = await text(a.page);
+  assert(/\/ \d+/.test(t) && /Play again/.test(t), t.slice(0, 300));
+  const ok = await a.page.evaluate(async () => {
+    const q = await import('/js/quiz.js');
+    const db = await import('/js/db.js');
+    return q.questions({ s: db.getState(), rated: [], seen: new Set(), first: new Map(), wl: [] }).length === 0;
+  });
+  assert(ok, 'an empty log gives no questions');
+  noErrors(a.errors, 'quiz');
   await a.close();
 });
 

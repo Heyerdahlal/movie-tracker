@@ -131,6 +131,18 @@ with your key, reporting any that match a different film or none.
 - **Recommendations** lean towards newer films (older ones count for less,
   never left out), have era filters, and ✕ hides a suggestion for half a year.
 
+## More for fun (December 2026)
+
+- **Wrapped** opens on 26 December (`isOpen()` in `js/wrapped.js`) and stays on Home through January.
+- **Year heatmap** (Stats, `js/heatmap.js`): each day of the year coloured by time watched; tap a day.
+- **Movie bingo** (`#/bingo`, `js/bingo.js`): a 4 x 4 card a month and 5 x 5 a year, picked from the month so both partners get the same card. Squares tick themselves from the diary.
+- **You vs the crowd** (`#/crowd`): your ratings next to the TMDB score saved with each title.
+- **Episode ratings** (`#/eps/<id>`, button on a show): every episode coloured by its TMDB score, seen ones marked.
+- **Most watched people** (`#/people`) and a toast at 10, 25, 50... titles with the same actor or director.
+- **Guess the film** (`#/quiz`): ten questions from your log and your partner's.
+- Films you've seen with no runtime on TMDB count as 105 minutes (`db.filmMinutes`); films not out yet count as nothing and aren't flagged.
+- When a new version arrives while the app is open, a bar offers **Update now**.
+
 ## Automatic checks
 
 `tests/run.mjs` opens the app in a headless browser with made-up data and a

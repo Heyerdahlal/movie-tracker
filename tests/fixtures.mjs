@@ -8,7 +8,7 @@ const daysAgo = (n) => { const d = new Date(TODAY); d.setDate(d.getDate() - n); 
 const yearsAgo = (n) => { const d = new Date(TODAY); d.setFullYear(d.getFullYear() - n); return ymd(d); };
 const iso = (n = 0) => new Date(Date.now() - n * 1000).toISOString();
 
-const film = (id, title, year, extra = {}) => ({ id, title, originalTitle: title, year: String(year), releaseDate: `${year}-05-01`, genres: ['Drama'], originalLanguage: 'en', posterPath: `/p${id}.jpg`, runtime: 120, directors: [{ id: 900 + id, name: `Director ${id}` }], cast: [{ id: 800, name: 'Actor A', character: 'X' }], countries: ['US'], fetchedAt: iso(), ...extra });
+const film = (id, title, year, extra = {}) => ({ id, title, originalTitle: title, year: String(year), releaseDate: `${year}-05-01`, genres: ['Drama'], originalLanguage: 'en', posterPath: `/p${id}.jpg`, runtime: 120, directors: [{ id: 900 + id, name: `Director ${id}` }], cast: [{ id: 800, name: 'Actor A', character: 'X' }], countries: ['US'], tmdbRating: 7.5, fetchedAt: iso(), ...extra });
 const show = (id, title, extra = {}) => ({ id, kind: 'tv', title, originalTitle: title, year: '2020', genres: ['Drama'], originalLanguage: 'ko', posterPath: `/s${id}.jpg`, countries: ['KR'], seasons: [{ n: 1, name: 'Season 1', episodes: 16, airDate: '2020-01-01', runtime: 60 }], lastAired: { season: 1, episode: 16, date: '2020-03-01' }, cast: [], fetchedAt: iso(), ...extra });
 
 export function sampleLog() {
@@ -20,6 +20,8 @@ export function sampleLog() {
     '5': film(5, 'Dune', 2021, { countries: ['US', 'CA'], genres: ['Science Fiction'] }),
     '6': film(6, 'Infernal Affairs', 2002, { countries: ['HK'], originalLanguage: 'cn' }),
     'tv:10': show(10, 'Crash Landing on You'),
+    '7': film(7, 'No Runtime Film', 2015, { runtime: 0 }),
+    '8': film(8, 'Coming Soon', 2099, { runtime: 0, releaseDate: '2099-02-13' }),
   };
   const library = {
     '1': { seen: false, rating: 4.5, watchlist: false, updatedAt: iso(50) },
@@ -28,6 +30,8 @@ export function sampleLog() {
     '4': { seen: false, rating: null, watchlist: true, watchlistAddedAt: iso(70), updatedAt: iso(70) },
     '5': { seen: false, rating: 4, watchlist: false, updatedAt: iso(40) },
     '6': { seen: true, rating: 3.5, watchlist: false, updatedAt: iso(40) },
+    '7': { seen: true, rating: null, watchlist: false, updatedAt: iso(40) },
+    '8': { seen: false, rating: null, watchlist: true, watchlistAddedAt: iso(40), updatedAt: iso(40) },
     'tv:10': { kind: 'tv', rating: 4.5, watchlist: false, eps: { 1: { r: '1-4', at: iso(30) } }, updatedAt: iso(30) },
   };
   const w = (id, movieId, date, extra = {}) => ({ id, movieId, date, rating: null, note: '', createdAt: iso(100), updatedAt: iso(100), source: 'app', ...extra });
@@ -76,6 +80,9 @@ export function tmdbAnswer(url) {
     const id = Number(p.split('/')[2]);
     const k = known[String(id)];
     return { ...tmdbItem(id, k?.title || `Film ${id}`, Number(k?.year) || 2010), runtime: 100, genres: [{ id: 18, name: 'Drama' }], production_countries: (k?.countries || ['US']).map((c) => ({ iso_3166_1: c })), credits: { cast: [], crew: [] }, keywords: { keywords: [] }, videos: { results: [] }, production_companies: [] };
+  }
+  if (/^\/tv\/\d+\/season\/\d+$/.test(p)) {
+    return { name: 'Season 1', episodes: Array.from({ length: 16 }, (_, i) => ({ episode_number: i + 1, name: `Episode ${i + 1}`, air_date: '2020-01-01', runtime: 60, vote_average: 7 + (i % 5) * 0.5, vote_count: 20 })) };
   }
   if (/^\/tv\/\d+$/.test(p)) {
     const id = Number(p.split('/')[2]);
