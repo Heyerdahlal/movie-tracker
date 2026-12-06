@@ -26,6 +26,12 @@ import * as match from './match.js';
 import * as streams from './streams.js';
 import * as offline from './offline.js';
 import * as favs from './favs.js';
+import * as historyPage from './history.js';
+import * as checker from './check.js';
+import * as wrapped from './wrapped.js';
+import * as onThisDay from './onthisday.js';
+import * as worldmap from './worldmap.js';
+import * as money from './money.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow, trailerButton } from './ui.js';
 
 
@@ -39,11 +45,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   const restoreScroll = nav.beforeRoute(name);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -138,6 +144,8 @@ function home(view) {
         <p class="muted small">One tap logs the next episode for today.</p>
         <div class="row-scroll">${cw.map(continueCard).join('')}</div>
       </section>` : ''}
+      ${wrapped.homeCard()}
+      ${onThisDay.homeSection()}
       ${couple.homeSection()}
       ${match.homeSection()}
       ${streams.homeSection()}
@@ -154,6 +162,7 @@ function home(view) {
         <a href="#/rank"><b>Head to head</b><span>${rank.homeLine()}</span></a>
         <a href="#/recap"><b>Monthly recap</b><span>${recap.homeLine()}</span></a>
         <a href="#/order"><b>Watch order</b><span>${order.homeLine()}</span></a>
+        <a href="#/map"><b>World map</b><span>${worldmap.byCountry(db.getState(), year).size} countries this year</span></a>
       </nav>
       <nav class="quick" aria-label="More ways to log">
         <a href="#/browse"><b>Catch up</b><span>Tap through the biggest films and shows</span></a>
@@ -209,6 +218,7 @@ function home(view) {
       if (q) location.hash = `#/search?q=${encodeURIComponent(q)}`;
     });
   };
+  people.bindHide(app, view);
   view.refresh = render;
   render();
 }
@@ -1262,6 +1272,7 @@ function statsView(view, _, params) {
       ${periodChips(period)}
       ${!r.all ? `<a class="review-link" href="#/review/${period}">✨ Your ${period} in review</a>` : `<a class="review-link" href="#/badges">🏅 Badges · ${badges.summaryLine()}</a>`}
       <a class="review-link" href="#/recap">🗓 Monthly recap · ${esc(recap.homeLine())}</a>
+      ${!r.all ? `<a class="review-link" href="#/wrapped/${period}">🎁 ${period} Wrapped: your year as a story</a>` : ''}
       ${empty ? `<section class="empty-hero"><p>${r.all ? 'Log a movie or an episode and your numbers start here.' : `Nothing logged with a date in ${period} yet.`}</p></section>` : `
       <section class="hero-stats">
         <div class="big-num"><b>${fmtHours(t.minutes)}</b><span>hours watched${r.all ? '' : ` in ${period}`}</span></div>
@@ -1308,6 +1319,11 @@ function statsView(view, _, params) {
       ${r.all ? favs.statsPanel() : ''}
 
       ${contextPanel(r)}
+
+      <div class="two-col">
+        ${worldmap.statsPanel(period)}
+        ${money.statsPanel(period)}
+      </div>
 
       <div class="two-col">
         <section class="panel"><h2>Genres</h2>${rankBars(r.genres, { label: (x) => x.key, value: (x) => x.titles, detail: titleDetail })}</section>
@@ -1450,7 +1466,7 @@ function review(view, year, params) {
         ${r.first ? card(esc(name(r.first.key)), `opened your year on ${fmtDate(r.first.date)}`) : ''}
         ${r.last ? card(esc(name(r.last.key)), `is the latest, on ${fmtDate(r.last.date)}`) : ''}
       </div>
-      <p class="center"><a class="btn" href="#/stats?p=${year}">See every ${year} stat</a></p>
+      <p class="center"><a class="btn primary" href="#/wrapped/${year}">🎁 Play your ${year} Wrapped</a> <a class="btn" href="#/stats?p=${year}">See every ${year} stat</a></p>
     </div>`;
   };
   view.refresh = render;
@@ -1471,7 +1487,8 @@ function settings(view) {
         <h2>Sync <span class="pill ${st.state}">${{ ok: 'On', syncing: 'Syncing…', offline: 'Offline', error: 'Problem' }[st.state] || 'On'}</span></h2>
         <p class="small">Your log is saved to your private GitHub repository <b>${esc(sync.repoName())}</b> and kept the same on every device where you've pasted your sync code.</p>
         <p class="small muted" id="syncLine">${st.state === 'error' || st.state === 'offline' ? esc(st.message) : when ? `Last synced ${esc(when)}.` : ''}</p>
-        <div class="row"><button class="btn" id="syncNow" type="button">Sync now</button><button class="btn danger" id="syncOff" type="button">Turn off on this device</button></div>
+        <div class="row"><button class="btn" id="syncNow" type="button">Sync now</button><a class="btn" href="#/history">Earlier versions</a><button class="btn danger" id="syncOff" type="button">Turn off on this device</button></div>
+        <p class="small muted">Something missing or changed by mistake? <a href="#/history">Earlier versions</a> lets you see your log as it was on any day and go back to it.</p>
       </section>` : `
       <section class="panel">
         <h2>Sync <span class="pill off">Off</span></h2>
@@ -1507,6 +1524,12 @@ function settings(view) {
         <select id="region" aria-label="Streaming country">${['NO', 'SE', 'DK', 'FI', 'GB', 'US', 'DE', 'NL', 'FR', 'ES', 'JP', 'KR'].map((r) => `<option value="${r}" ${tmdb.getRegion() === r ? 'selected' : ''}>${esc(browseUi.regionName(r))}</option>`).join('')}</select>
       </section>
       ${streams.settingsPanel()}
+      ${money.settingsPanel()}
+      <section class="panel">
+        <h2>Check the app</h2>
+        <p class="small">Looks for anything in your log that would make stats count wrong, and checks that every hand-picked list finds the right films on TMDB.</p>
+        <a class="btn" href="#/check">Run the check</a>
+      </section>
       <section class="panel">
         <h2>Download a copy</h2>
         <p class="small">An extra copy for your own peace of mind. <b>Backup file</b> saves your whole log as one file that Restore can read back. The two spreadsheets open in Excel, Numbers or Google Sheets: one row per film or show, and one row per diary entry. None of them include your TMDB key or sync codes.</p>
@@ -1523,6 +1546,7 @@ function settings(view) {
     partner.bindJoinForm(app, () => render());
     partner.bindSettingsPanel(app, () => render());
     streams.bindSettings(app, () => render());
+    money.bindSettings(app);
     app.querySelector('#region').onchange = (e) => { tmdb.setRegion(e.target.value); toast(`Showing streaming in ${browseUi.regionName(e.target.value)}`); };
     const syncForm = app.querySelector('#syncForm');
     if (syncForm) syncForm.addEventListener('submit', async (e) => {

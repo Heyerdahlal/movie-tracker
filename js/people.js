@@ -6,7 +6,7 @@
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
-import { app, esc, plural, poster, linkFor, errorText, keyMissingBanner } from './ui.js';
+import { app, esc, plural, poster, linkFor, errorText, keyMissingBanner, toast } from './ui.js';
 import { seenGrid, bindGrid, paintGrid, isSeen, personList, major, setCollCache } from './browse.js';
 
 const keyOf = (it) => (it.kind === 'tv' ? db.showKey(it.id) : String(it.id));
@@ -56,7 +56,7 @@ let homeRows = null, homeFor = '', homeLoading = false;
 export function homePicks(onReady, n = 2) {
   const favs = favourites().slice(0, 6);
   const sig = favs.map((f) => `${f.role}:${f.id}`).join(',');
-  if (homeRows && homeFor === sig) return homeRows.map((r) => ({ ...r, f: favs.find((f) => f.role === r.f.role && f.id === r.f.id) || r.f, unseen: r.unseen.filter((x) => !isSeen(keyOf(x))) })).filter((r) => r.unseen.length);
+  if (homeRows && homeFor === sig) return homeRows.map((r) => ({ ...r, f: favs.find((f) => f.role === r.f.role && f.id === r.f.id) || r.f, unseen: r.unseen.filter((x) => !isSeen(keyOf(x)) && !db.isHidden(keyOf(x))) })).filter((r) => r.unseen.length);
   if (!homeLoading && favs.length && tmdb.hasKey()) {
     homeLoading = true;
     (async () => {
@@ -72,6 +72,22 @@ export function homePicks(onReady, n = 2) {
   return homeRows;
 }
 
+// ✕ on a suggestion: hide it for half a year, so the next one moves up.
+export function bindHide(root, view, after) {
+  const handler = (e) => {
+    if (view.dead) { root.removeEventListener('click', handler); return; }
+    const b = e.target.closest('[data-hide]');
+    if (!b) return;
+    e.preventDefault();
+    const key = b.dataset.hide;
+    const title = db.getMovie(key)?.title || b.closest('li, .mini-wrap')?.querySelector('.cell-title')?.textContent || 'That one';
+    db.hideSuggestion(key, true);
+    toast(`${title} hidden for now`, () => { db.hideSuggestion(key, false); if (!view.dead) after?.(); });
+    after?.();
+  };
+  root.addEventListener('click', handler);
+}
+
 const roleWord = (f) => (f.role === 'directing' ? 'directed by' : 'with');
 
 export function homeSection(rows) {
@@ -79,7 +95,7 @@ export function homeSection(rows) {
   return `<section class="picks">
     <div class="section-head"><h2>Picked for you</h2><a href="#/foryou">More</a></div>
     ${rows.map(({ f, unseen }) => `<p class="small pick-why">Because you've seen ${plural(f.count, 'film')} ${roleWord(f)} <a href="#/person/${f.id}?r=${f.role}&k=movie">${esc(f.name)}</a></p>
-      <div class="row-scroll">${unseen.slice(0, 10).map((x) => `<a class="mini" href="${linkFor(keyOf(x))}">${poster(x.posterPath, x.title)}<span class="mini-meta"><span class="cell-title">${esc(x.title)}</span><span class="muted">${esc(x.year)}</span></span></a>`).join('')}</div>`).join('')}
+      <div class="row-scroll">${unseen.slice(0, 10).map((x) => `<span class="mini-wrap"><a class="mini" href="${linkFor(keyOf(x))}">${poster(x.posterPath, x.title)}<span class="mini-meta"><span class="cell-title">${esc(x.title)}</span><span class="muted">${esc(x.year)}</span></span></a><button type="button" class="hide-btn" data-hide="${esc(keyOf(x))}" aria-label="Not for me: hide ${esc(x.title)} for now" title="Not now">✕</button></span>`).join('')}</div>`).join('')}
   </section>`;
 }
 
@@ -97,9 +113,9 @@ export function forYouView(view) {
       const head = `<div class="section-head"><h2><a href="#/person/${f.id}?r=${f.role}&k=movie">${esc(f.name)}</a></h2><span class="muted small">${plural(f.count, 'film')} seen · ${f.role === 'directing' ? 'director' : 'actor'}</span></div>`;
       if (!r) return `<section>${head}<p class="muted small">Loading…</p></section>`;
       if (r.error) return `<section>${head}${errorText(r.error)}</section>`;
-      const left = r.unseen.filter((x) => !isSeen(keyOf(x)));
+      const left = r.unseen.filter((x) => !isSeen(keyOf(x)) && !db.isHidden(keyOf(x)));
       items.push(...left.slice(0, 12));
-      return `<section>${head}${left.length ? seenGrid(left.slice(0, 12)) : '<p class="muted small">You have seen all their well-known films. 🎉</p>'}
+      return `<section>${head}${left.length ? seenGrid(left.slice(0, 12), { dismiss: true }) : '<p class="muted small">You have seen all their well-known films. 🎉</p>'}
         <p class="small"><a href="#/person/${f.id}?r=${f.role}&k=movie">Full filmography and progress →</a></p></section>`;
     });
     app.innerHTML = `<h1>Picked for you</h1>
@@ -108,6 +124,7 @@ export function forYouView(view) {
       ${favs.length ? blocks.join('') : '<section class="empty-hero"><p>Once you have seen three or more films with the same actor or director, picks show up here.</p></section>'}`;
   };
   bindGrid(app, () => items, view);
+  bindHide(app, view, () => render());
   view.refresh = () => { if (app.querySelector('.seen-grid')) paintGrid(app, items); };
   render();
   if (!tmdb.hasKey()) return;

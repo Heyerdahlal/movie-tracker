@@ -26,20 +26,21 @@ export function hasSeen(key) {
 
 // ---- Shared poster grid with a reason line and a watchlist button ---------------
 
-function cell(it, why) {
+function cell(it, why, dismiss) {
   const key = keyOf(it);
   const seen = hasSeen(key);
   const wl = !!db.getEntry(key)?.watchlist;
   return `<li class="seen-cell pick-cell ${seen ? 'is-seen' : ''}" data-key="${esc(key)}">
     <a href="${linkFor(key)}" title="${esc(it.title)} ${esc(it.year)}">${poster(it.posterPath, it.title)}</a>
+    ${dismiss ? `<button type="button" class="hide-btn" data-hide="${esc(key)}" aria-label="Not for me: show another instead of ${esc(it.title)}" title="Not now, show me another">✕</button>` : ''}
     ${it.releaseDate && it.releaseDate > todayStr() || it.season ? '' : `<button type="button" class="seen-btn ${seen ? 'on' : ''}" data-seen="${esc(key)}" aria-pressed="${seen}" aria-label="${esc(it.title)}: ${seen ? 'seen' : 'mark as seen'}">${seen ? '✓ Seen' : 'Seen'}</button>`}
     <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.kind === 'tv' ? ' · Show' : ''}</span>${why ? `<span class="why">${why}</span>` : ''}</span>
     <button type="button" class="chip wl-chip ${wl ? 'on' : ''}" data-wl="${esc(key)}" aria-pressed="${wl}">${wl ? '✓ Watchlist' : '+ Watchlist'}</button>
   </li>`;
 }
 
-export function pickGrid(rows) {
-  return `<ul class="grid seen-grid pick-grid">${rows.map((r) => cell(r.it, r.why)).join('')}</ul>`;
+export function pickGrid(rows, { dismiss = false } = {}) {
+  return `<ul class="grid seen-grid pick-grid">${rows.map((r) => cell(r.it, r.why, dismiss)).join('')}</ul>`;
 }
 
 // Tapping Seen uses the same handler as Catch up; this adds the watchlist chip.
@@ -81,6 +82,24 @@ export function paintPicks(root, items) {
 
 const SEEDS = 30;
 
+// TMDB's "people who loved this also loved" leans old when your favourites
+// include classics, so older films count for less unless you ask for them.
+// Nothing is left out: a much-loved classic still makes the list.
+export function eraWeight(year) {
+  const y = Number(year) || 0;
+  if (!y || y >= 2000) return 1;
+  if (y >= 1990) return 0.8;
+  if (y >= 1980) return 0.6;
+  return 0.4;
+}
+
+export const ERAS = {
+  any: { label: 'Any era', test: () => true, weight: true },
+  new: { label: '2010 and newer', test: (it) => Number(it.year) >= 2010 },
+  mid: { label: '1990 to 2009', test: (it) => Number(it.year) >= 1990 && Number(it.year) < 2010 },
+  old: { label: 'Before 1990', test: (it) => Number(it.year) > 0 && Number(it.year) < 1990 },
+};
+
 // Your favourites: rated 8/10 or more, best and most recent first.
 export function seeds() {
   const s = db.getState();
@@ -101,7 +120,7 @@ export function seeds() {
 
 let recMemo = null; // { sig, loaded: Map(seedKey -> items) }
 
-function rank(seedList, loaded) {
+function rank(seedList, loaded, era = 'any') {
   const byKey = new Map();
   for (const sd of seedList) {
     const list = loaded.get(sd.key);
@@ -116,8 +135,8 @@ function rank(seedList, loaded) {
     });
   }
   return [...byKey.entries()]
-    .filter(([key, r]) => !hasSeen(key) && !db.getEntry(key)?.watchlist && r.it.votes >= 20)
-    .map(([, r]) => ({ ...r, points: r.points * (1 + Math.min(r.it.voteAvg || 0, 9) / 20) }))
+    .filter(([key, r]) => !hasSeen(key) && !db.getEntry(key)?.watchlist && !db.isHidden(key) && r.it.votes >= 20 && ERAS[era].test(r.it))
+    .map(([, r]) => ({ ...r, points: r.points * (1 + Math.min(r.it.voteAvg || 0, 9) / 20) * (ERAS[era].weight ? eraWeight(r.it.year) : 1) }))
     .sort((a, b) => b.points - a.points);
 }
 
@@ -138,6 +157,8 @@ const whyLine = (from) => {
 
 export function recsView(view, _, params) {
   let filter = FILTERS[params?.get('f')] ? params.get('f') : 'all';
+  let era = ERAS[params?.get('e')] ? params.get('e') : 'any';
+  const url = () => { const q = new URLSearchParams(); if (filter !== 'all') q.set('f', filter); if (era !== 'any') q.set('e', era); return `#/recs${q.toString() ? `?${q}` : ''}`; };
   const seedList = seeds();
   const sig = seedList.map((s) => s.key).join(',');
   if (!recMemo || recMemo.sig !== sig) recMemo = { sig, loaded: new Map(), failed: null };
@@ -145,7 +166,7 @@ export function recsView(view, _, params) {
   let items = [];
 
   const render = () => {
-    const ranked = rank(seedList, loaded);
+    const ranked = rank(seedList, loaded, era);
     const counts = Object.fromEntries(Object.entries(FILTERS).map(([k, f]) => [k, ranked.filter((r) => f.test(r.it)).length]));
     const shown = ranked.filter((r) => FILTERS[filter].test(r.it)).slice(0, 60);
     items = shown.map((r) => r.it);
@@ -157,13 +178,29 @@ export function recsView(view, _, params) {
       <div class="filter-row wrap" role="group" aria-label="Show">
         ${Object.entries(FILTERS).map(([k, f]) => `<button type="button" class="chip ${k === filter ? 'sel' : ''}" data-f="${k}" ${counts[k] || k === filter ? '' : 'disabled'}>${f.label}${loaded.size ? ` ${counts[k]}` : ''}</button>`).join('')}
       </div>
+      <div class="filter-row wrap" role="group" aria-label="Era">
+        ${Object.entries(ERAS).map(([k, e]) => `<button type="button" class="chip ${k === era ? 'sel' : ''}" data-e="${k}">${e.label}</button>`).join('')}
+      </div>
       ${pending > 0 && !recMemo.failed ? `<p class="muted small">Looking at your favourites… ${loaded.size} of ${seedList.length}</p>` : ''}
       ${recMemo.failed ? errorText(recMemo.failed) : ''}
-      ${shown.length ? pickGrid(shown.map((r) => ({ it: r.it, why: whyLine(r.from) }))) : loaded.size && !pending ? '<section class="empty-hero"><p>Nothing new here. Try another filter, or rate more favourites.</p></section>' : ''}
+      ${shown.length ? `<p class="muted small">Not feeling one? Press ✕ and another takes its place. It stays away for half a year.</p>${pickGrid(shown.map((r) => ({ it: r.it, why: whyLine(r.from) })), { dismiss: true })}` : loaded.size && !pending ? '<section class="empty-hero"><p>Nothing new here. Try another filter, or rate more favourites.</p></section>' : ''}
       ${seedList.length ? `<details class="small seeds"><summary>Your favourites these come from</summary><p>${seedList.map((s) => `<a href="${linkFor(s.key)}">${esc(s.title)}</a> ${s.score}`).join(' · ')}</p></details>` : ''}`}`;
     app.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => {
       filter = b.dataset.f;
-      history.replaceState(null, '', filter === 'all' ? '#/recs' : `#/recs?f=${filter}`);
+      history.replaceState(null, '', url());
+      render();
+    }));
+    app.querySelectorAll('[data-e]').forEach((b) => (b.onclick = () => {
+      era = b.dataset.e;
+      history.replaceState(null, '', url());
+      render();
+    }));
+    app.querySelectorAll('[data-hide]').forEach((b) => (b.onclick = (e) => {
+      e.preventDefault();
+      const key = b.dataset.hide;
+      const it = items.find((x) => keyOf(x) === key);
+      db.hideSuggestion(key, true);
+      toast(`${it?.title || 'That one'} hidden for now`, () => { db.hideSuggestion(key, false); if (!view.dead) render(); });
       render();
     }));
   };
