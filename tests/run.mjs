@@ -103,7 +103,7 @@ await test('every page opens without errors', async () => {
     '#/stats', `#/stats?p=${YEAR}`, `#/review/${YEAR}`, '#/recap', '#/badges', '#/settings', '#/movie/1', '#/show/10', '#/browse', '#/foryou', '#/recs',
     '#/calendar', '#/tonight', '#/rewatch', '#/rank', '#/order', '#/together', '#/history', '#/check', `#/wrapped/${YEAR}`, `#/wrapped/${YEAR}?who=partner`, '#/map', '#/map?y=all',
     '#/bingo', `#/bingo?p=${YEAR}`, '#/crowd', '#/eps/10', '#/people', '#/people?r=directing', '#/quiz',
-    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/advent'];
+    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/advent', '#/fun', '#/layout'];
   for (const r of routes) {
     await go(a.page, r);
     await a.page.waitForTimeout(150);
@@ -566,6 +566,64 @@ await test('christmas calendar: doors open on their day with an unseen festive f
   });
   assert(r.nov === 0 && r.dec === 24 && r.same && r.differ, JSON.stringify(r));
   noErrors(a.errors, 'advent');
+  await a.close();
+});
+
+await test('Fun page holds the games, and Home can be rearranged', async () => {
+  const a = await open({ partner: true });
+  await go(a.page, '#/fun');
+  const f = await text(a.page);
+  for (const w of ['Play', 'Your numbers', 'Explore', 'Blurry poster', 'Monthly showdown', 'World map', 'Watch order']) assert(f.includes(w), `fun page lacks ${w}`);
+  await go(a.page, '#/');
+  const home = await text(a.page);
+  assert(/Fun & games/.test(home) && !/Blurry poster/.test(home), 'Home shows one Fun button, not every game');
+  const r = await a.page.evaluate(async () => {
+    const h = await import('/js/homelayout.js');
+    // An old saved order that doesn't know about "fun" gets it back after "watch".
+    const l = h.layout({ order: ['watchlist', 'watch', 'recent'], hidden: ['recent'] });
+    const o = l.order; return { o: [o.indexOf('watchlist') < o.indexOf('watch'), o[o.indexOf('watch') + 1], o[o.indexOf('fun') + 1]], hid: [...l.hidden], n: l.order.length, all: h.SECTIONS.length };
+  });
+  assert(r.o.join() === 'true,fun,more' && r.hid.join() === 'recent' && r.n === r.all, JSON.stringify(r));
+  await go(a.page, '#/layout');
+  await a.page.click('[data-show="recent"]');            // hide Recently watched
+  const last = await a.page.$$eval('[data-down]', (b) => b.length - 1);
+  for (let i = last; i > 0; i--) await a.page.click(`[data-up="${i}"]`); // watchlist to the top
+  await go(a.page, '#/');
+  const order = await a.page.evaluate(() => [...document.querySelectorAll('#app h2')].map((h) => h.textContent.trim()));
+  const home2 = await text(a.page);
+  assert(/On your watchlist/.test(order[0]) && !/Recently watched/.test(home2), JSON.stringify(order));
+  await go(a.page, '#/layout');
+  await a.page.click('#reset');
+  await go(a.page, '#/');
+  assert(/Recently watched/.test(await text(a.page)), 'reset brings sections back');
+  noErrors(a.errors, 'layout');
+  await a.close();
+});
+
+await test('a long diary and library open a page at a time', async () => {
+  const log = sampleLog();
+  for (let i = 0; i < 800; i++) {
+    const id = String(100 + i), d = new Date(TODAY.getTime() - i * 3 * 864e5);
+    log.movies[id] = { id: Number(id), title: `Extra ${i}`, year: '2000', posterPath: `/x${i}.jpg`, runtime: 100, genres: ['Drama'], cast: [] };
+    log.watches.push({ id: `x${i}`, movieId: id, date: ymd(d), createdAt: d.toISOString(), updatedAt: d.toISOString() });
+  }
+  const a = await open({ log });
+  await go(a.page, '#/diary');
+  const before = await a.page.$$eval('.diary-row', (r) => r.length);
+  assert(before >= 300 && before < 400, `first page has ${before}`);
+  await a.page.click('[data-more]');
+  const after = await a.page.$$eval('.diary-row', (r) => r.length);
+  assert(after > before + 250, `${before} then ${after}`);
+  await go(a.page, '#/library');
+  const tiles = await a.page.$$eval('.grid li', (r) => r.length);
+  assert(tiles === 300 && await a.page.$('[data-more]'), `library shows ${tiles}`);
+  const m = await a.page.evaluate(async () => {
+    const s = await import('/js/showdown.js');
+    const st = { movies: { 1: { id: 1, runtime: 100 }, 'tv:2': { id: 2, seasons: [{ n: 1, runtime: 30 }] } }, watches: [{ movieId: '1', date: '2030-01-02' }, { movieId: '1', date: '2030-01-09' }, { movieId: 'tv:2', season: 1, eps: '1-3', date: '2030-01-05' }, { movieId: '1' }] };
+    return s.byMonth(st).get('2030-01');
+  });
+  assert(m.minutes === 290 && m.titles === 2 && m.episodes === 3, JSON.stringify(m));
+  noErrors(a.errors, 'paging');
   await a.close();
 });
 

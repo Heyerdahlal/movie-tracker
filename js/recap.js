@@ -68,7 +68,7 @@ export function recapView(view, period) {
     const next = shift(period, 1);
     const navRow = `<div class="row recap-nav"><a class="btn" href="#/recap/${shift(period, -1)}">← ${esc(shortMonth(shift(period, -1)))}</a><span class="spacer"></span>${next <= ym(today) ? `<a class="btn" href="#/recap/${next}">${esc(shortMonth(next))} →</a>` : ''}</div>`;
     if (!t.entries) {
-      app.innerHTML = `<h1>${esc(monthName(period))}</h1>${navRow}<section class="empty-hero"><p>Nothing logged with a date in ${esc(monthName(period))}${isNow ? ' yet' : ''}.</p></section>`;
+      app.innerHTML = `<h1>${esc(monthName(period))} recap</h1>${navRow}<section class="empty-hero"><p>Nothing logged with a date in ${esc(monthName(period))}${isNow ? ' yet' : ''}.</p></section>`;
       return;
     }
     const card = (big, small, extra = '') => `<section class="rv-card"><b>${big}</b><span>${small}</span>${extra}</section>`;

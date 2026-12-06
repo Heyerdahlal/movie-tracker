@@ -157,7 +157,7 @@ function swipeTab(view, params, rerender) {
     </div>`
     : `<section class="empty-hero"><p>${deck.loading || deck.built !== deck.kind ? 'Finding suggestions…' : tmdb.hasKey() && navigator.onLine ? 'Looking for more…' : "That's everything for now. Come back with a connection for more."}</p>${deck.history.length ? '<p><button type="button" class="btn" id="swUndo">Undo last</button></p>' : ''}</section>`;
   const html = `
-    <div class="filter-row" role="group" aria-label="Suggest">${chip('movie', 'Movies')}${chip('tv', 'Shows')}${chip('all', 'Both')}<span class="muted small">${plural(answered, 'answer')} from you · ${theirsN ? `${name} has answered ${theirsN}` : `${name} hasn't started yet`}</span></div>
+    <div class="filter-row" role="group" aria-label="Suggest">${chip('movie', 'Films')}${chip('tv', 'Shows')}${chip('all', 'Both')}<span class="muted small">${plural(answered, 'answer')} from you · ${theirsN ? `${name} has answered ${theirsN}` : `${name} hasn't started yet`}</span></div>
     ${card}
     <section id="matches"><div class="section-head"><h2>Matches <span class="count">${m.length}</span></h2>${m.length > 1 ? '<button type="button" class="btn small" id="matchPick">Pick one for tonight</button>' : ''}</div>
       ${m.length ? `<ul class="grid">${m.map((x) => { const mm = metaOf(x.key); return `<li data-match="${esc(x.key)}"><a href="${linkFor(x.key)}" title="${esc(mm.title)}">${poster(mm.posterPath, mm.title)}<span class="grid-meta small">${x.seenBy ? `<span class="tag">${x.seenBy === 'you' ? 'You’ve seen it' : `${name} has seen it`}</span>` : '<span class="tag wl">Both yes</span>'}</span></a></li>`; }).join('')}</ul>`

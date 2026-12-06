@@ -144,6 +144,8 @@ with your key, reporting any that match a different film or none.
 - **Monthly showdown** (`#/showdown`): hours, titles and episodes against your partner each month; the winner gets a trophy on the shelf.
 - **Six degrees** (`#/degrees`): link two actors through films and shows you've seen (or either of you has seen).
 - **Watcher personality** (`#/personality`): a card that sums up how you watch, next to your partner's, saved as one picture to share.
+- **Fun & games** (`#/fun`): every game and extra in one place; Home has a single button for it.
+- **Choose your Home** (`#/layout`): show, hide and reorder Home sections (saved per device).
 - **Christmas calendar** (`#/advent`): a door a day from 1 to 24 December with a festive film you haven't seen, and a festive look through December (can be turned off there).
 - Films you've seen with no runtime on TMDB count as 105 minutes (`db.filmMinutes`); films not out yet count as nothing and aren't flagged.
 - When a new version arrives while the app is open, a bar offers **Update now**.

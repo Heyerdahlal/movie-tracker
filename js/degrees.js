@@ -118,7 +118,7 @@ export function degreesView(view, _, params) {
     app.innerHTML = `<h1>Six degrees</h1>
       <p class="muted small lead">Pick two actors and see how they link up through films and shows ${ours ? 'either of you has' : "you've"} seen, one shared title at a time.</p>
       ${both ? `<div class="filter-row" role="group">${[[false, 'My titles'], [true, `Me and ${esc(partner.name())}`]].map(([k, l]) => `<button type="button" class="chip ${ours === k ? 'sel' : ''}" data-who="${k}">${l}</button>`).join('')}</div>` : ''}
-      ${list.length < 2 ? `<section class="empty-hero"><p>Log a few films first. This works from the cast of what you've seen.</p></section>` : `
+      ${list.length < 2 ? `<section class="empty-hero"><p>Log a few more films first. This links actors through the cast of what you've seen.</p></section>` : `
       <form id="degForm" class="deg-form">
         <label>From <input name="a" list="degActors" value="${esc(a)}" placeholder="${esc(list[0]?.name || '')}" autocomplete="off"></label>
         <label>To <input name="b" list="degActors" value="${esc(b)}" placeholder="${esc(list[1]?.name || '')}" autocomplete="off"></label>

@@ -142,7 +142,7 @@ function rank(seedList, loaded, era = 'any') {
 
 const FILTERS = {
   all: { label: 'All', test: () => true },
-  movie: { label: 'Movies', test: (it) => it.kind === 'movie' },
+  movie: { label: 'Films', test: (it) => it.kind === 'movie' },
   tv: { label: 'Shows', test: (it) => it.kind === 'tv' },
   anime: { label: 'Anime', test: (it) => it.originalLanguage === 'ja' && it.genres.includes('Animation') },
   ko: { label: 'Korean', test: (it) => it.originalLanguage === 'ko' },
