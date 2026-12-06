@@ -17,6 +17,7 @@ import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import { THEMES } from './themes.js';
 import { ORDERS } from './order.js';
+import { FESTIVE } from './xmas.js';
 import { app, esc, plural, toast, linkFor, todayStr, keyMissingBanner } from './ui.js';
 
 // Every hand-picked line, with the lists it comes from.
@@ -30,6 +31,7 @@ export function handPicked() {
   };
   for (const t of THEMES) for (const [title, year] of t.titles || []) add(title, year, t.name);
   for (const o of ORDERS) for (const line of o.story) { const [title, y] = line.split('|'); add(title, Number(y), `${o.name} watch order`); }
+  for (const t of FESTIVE) add(t.title, t.year, 'Christmas calendar');
   const people = new Map();
   for (const t of THEMES) if (t.person) people.set(t.person.name, [...(people.get(t.person.name) || []), t.name]);
   return { titles: [...lines.values()], people: [...people.entries()].map(([name, from]) => ({ name, from })) };
