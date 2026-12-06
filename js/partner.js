@@ -72,6 +72,13 @@ export async function refresh() {
       } else {
         const parsed = JSON.parse(res.text);
         if (!db.isValid(parsed)) throw new Error(`${name()}'s log is not in the expected format.`);
+        // Title details live in their own file since the log was split in two.
+        if (parsed.titlesFile) {
+          try {
+            const t = await sync.readFile(p.repo, sync.TITLES_FILE, p.token);
+            if (t.text) parsed.movies = { ...(JSON.parse(t.text).movies || {}), ...Object.fromEntries(Object.entries(parsed.movies || {})) };
+          } catch { /* posters are a nice-to-have */ }
+        }
         data = parsed;
       }
       try {

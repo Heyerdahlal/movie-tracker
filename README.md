@@ -99,7 +99,45 @@ repository. Every device with the token reads and writes the same file, and
 changes from several devices are merged (`merge()` in `js/db.js`, transport in
 `js/sync.js`). The token is kept only in the browser's localStorage.
 
+Since December 2026 the title details (the `movies` part) are saved in a
+second file, `reel-log-titles.json`, next to the log. They are most of the
+size but rarely change, so an everyday change uploads only the small file.
+Logs saved by an older version (details inside) still load, and are rewritten
+in the new shape on the next sync.
+
 Settings also has Download backup / Restore from backup for a manual copy.
+
+**Earlier versions** (`#/history`, Settings → Sync): GitHub keeps every saved
+copy of the log. The page lists them by day, compares a copy with the log now,
+and can go back to it (`restoreTo()` in `js/db.js` stamps the old copy as
+changed now, so it wins the merge on every device).
+
+**Check the app** (`#/check`, Settings): looks for things in the log that would
+make numbers count wrong, and looks up every hand-picked title again on TMDB
+with your key, reporting any that match a different film or none.
+
+## Year and world
+
+- **Wrapped** (`#/wrapped/2026`): the year as a story, one slide per number,
+  for you or your partner. Each slide can be saved as a 1080 x 1920 picture.
+  Home shows it from 1 December to 15 January.
+- **On this day** (Home): what you and your partner watched on today's date
+  in earlier years.
+- **World map** (`#/map`): countries the films and shows come from, coloured
+  by how many, for this year, any earlier year, or all time. Shapes are
+  Natural Earth (public domain) via world-atlas, in `js/world-shapes.js`.
+- **Money** (Stats): a price on cinema trips and rentals, what each streaming
+  service costs a month (Settings), and what each cost per hour watched.
+- **Recommendations** lean towards newer films (older ones count for less,
+  never left out), have era filters, and ✕ hides a suggestion for half a year.
+
+## Automatic checks
+
+`tests/run.mjs` opens the app in a headless browser with made-up data and a
+pretend TMDB and GitHub, opens every page, and checks sync, earlier versions
+and the newer features. GitHub runs it on every pull request
+(`.github/workflows/check.yml`). To run it yourself: `cd tests && npm install
+&& npx playwright install chromium && npm test`.
 
 Each movie you touch gets a snapshot of its TMDB details (runtime, genres,
 directors, cast, country, language, IMDb id) so version 2 stats and imports

@@ -7,12 +7,19 @@
 // works offline. Changes are pushed a moment after you make them, and pulled
 // when the app opens or comes back into view. When two devices changed
 // things, the copies are merged (see merge() in db.js).
+//
+// Title details (posters, runtimes, cast: the "movies" part of the log) are
+// kept in a second file, reel-log-titles.json. They make up most of the size
+// but rarely change, so a new rating or diary entry only uploads the small
+// file. Logs saved by an older version (with the details inside) still read
+// fine, and the details from both files are merged.
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 
 const API = 'https://api.github.com';
 const FILE = 'reel-log.json';
+export const TITLES_FILE = 'reel-log-titles.json';
 // App settings that should follow you too (for now, the TMDB key). Kept in its
 // own file so the log format and backup files stay exactly as they were.
 const SETTINGS_FILE = 'settings.json';
@@ -81,51 +88,104 @@ function explain(res) {
   return new SyncError('http', `GitHub answered with an error (${res.status}). Will try again.`);
 }
 
-let sha = null;          // version of the file we last saw in the cloud
-let remotePrint = null;  // fingerprint of what the cloud holds
+let sha = null;          // version of the log file we last saw in the cloud
+let remotePrint = null;  // fingerprint of what the cloud's log file holds (without title details)
+let titlesSha = null;    // same for the title details file
+let titlesPrint = null;
 
-async function pull() {
+const withoutMovies = (s) => { const { movies, ...rest } = s; return rest; };
+const logPrint = (s) => db.fingerprint(withoutMovies(s));
+const moviesPrint = (s) => db.fingerprint({ movies: s.movies || {} });
+
+// Read one file; null when it isn't there. Large files come without content,
+// so those are fetched raw.
+async function getJson(path, ref = '') {
   const repo = repoName();
-  const res = await gh(`/repos/${repo}/contents/${FILE}`);
-  if (res.status === 404) {
-    // Either the file doesn't exist yet (fine) or we can't see the repo (not fine).
-    const check = await gh(`/repos/${repo}`);
-    if (!check.ok) throw explain(check);
-    sha = null; remotePrint = null;
-    return null;
-  }
+  const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+  const res = await gh(`/repos/${repo}/contents/${path}${q}`);
+  if (res.status === 404) return null;
   if (!res.ok) throw explain(res);
   const meta = await res.json();
   let text;
   if (meta.content && meta.encoding === 'base64') text = fromBase64(meta.content);
   else {
-    // Files over 1 MB come without content; fetch the raw file instead.
-    const rawRes = await gh(`/repos/${repo}/contents/${FILE}`, { raw: true });
+    const rawRes = await gh(`/repos/${repo}/contents/${path}${q}`, { raw: true });
     if (!rawRes.ok) throw explain(rawRes);
     text = await rawRes.text();
   }
-  let data;
-  try { data = JSON.parse(text); } catch { throw new SyncError('corrupt', 'The saved log in GitHub could not be read. Nothing was changed.'); }
-  if (!db.isValid(data)) throw new SyncError('corrupt', 'The saved log in GitHub is not in the expected format. Nothing was changed.');
-  sha = meta.sha;
-  remotePrint = db.fingerprint(strip(data));
-  return strip(data);
+  try { return { sha: meta.sha, data: JSON.parse(text) }; } catch { throw new SyncError('corrupt', 'The saved log in GitHub could not be read. Nothing was changed.'); }
 }
 
-function strip({ app, savedAt, exportedAt, ...rest }) { return rest; }
+async function pull() {
+  const repo = repoName();
+  const log = await getJson(FILE);
+  if (!log) {
+    // Either the file doesn't exist yet (fine) or we can't see the repo (not fine).
+    const check = await gh(`/repos/${repo}`);
+    if (!check.ok) throw explain(check);
+    sha = null; remotePrint = null; titlesSha = null; titlesPrint = null;
+    return null;
+  }
+  if (!db.isValid(log.data)) throw new SyncError('corrupt', 'The saved log in GitHub is not in the expected format. Nothing was changed.');
+  const titles = await getJson(TITLES_FILE);
+  const data = strip(log.data);
+  const tMovies = titles?.data?.movies || {};
+  sha = log.sha;
+  // A log saved by an older version still has the details inside: rewrite it
+  // once without them, so later saves stay small.
+  remotePrint = Object.keys(data.movies || {}).length ? null : logPrint(data);
+  titlesSha = titles?.sha || null;
+  titlesPrint = titles ? moviesPrint({ movies: tMovies }) : null;
+  // Details from both files: an older version may have saved them inside the log.
+  data.movies = db.merge({ movies: tMovies, library: {}, watches: [] }, { movies: data.movies || {}, library: {}, watches: [] }).movies;
+  return data;
+}
+
+function strip({ app, savedAt, exportedAt, titlesFile, ...rest }) { return rest; }
 
 // Returns true when written, false when the cloud copy changed under us.
 async function push() {
-  const print = db.fingerprint(db.getState());
+  const state = db.getState();
+  // Title details first, so a log that mentions a new title never arrives without it.
+  const mp = moviesPrint(state);
+  if (mp !== titlesPrint) {
+    const res = await gh(`/repos/${repoName()}/contents/${TITLES_FILE}`, {
+      method: 'PUT',
+      body: { message: 'Update title details', content: toBase64(JSON.stringify({ app: 'reel-log-titles', savedAt: new Date().toISOString(), movies: state.movies })), ...(titlesSha ? { sha: titlesSha } : {}) },
+    });
+    if (res.status === 409 || res.status === 422) return false;
+    if (!res.ok) throw explain(res);
+    titlesSha = (await res.json()).content.sha;
+    titlesPrint = mp;
+  }
+  const print = logPrint(state);
+  if (print === remotePrint) return true;
   const res = await gh(`/repos/${repoName()}/contents/${FILE}`, {
     method: 'PUT',
-    body: { message: 'Update movie log', content: toBase64(db.serialize()), ...(sha ? { sha } : {}) },
+    body: { message: 'Update movie log', content: toBase64(JSON.stringify({ app: 'movie-tracker', savedAt: new Date().toISOString(), titlesFile: TITLES_FILE, ...withoutMovies(state), movies: {} })), ...(sha ? { sha } : {}) },
   });
   if (res.status === 409 || res.status === 422) return false;
   if (!res.ok) throw explain(res);
   sha = (await res.json()).content.sha;
   remotePrint = print;
   return true;
+}
+
+const inSync = () => { const s = db.getState(); return logPrint(s) === remotePrint && moviesPrint(s) === titlesPrint; };
+
+// ---- Earlier versions -----------------------------------------------------------
+// GitHub keeps every saved copy of the log. These list them and read one back.
+
+export async function versions(page = 1) {
+  const res = await gh(`/repos/${repoName()}/commits?path=${FILE}&per_page=100&page=${page}`);
+  if (!res.ok) throw explain(res);
+  return (await res.json()).map((c) => ({ sha: c.sha, at: c.commit?.committer?.date || c.commit?.author?.date || '' }));
+}
+
+export async function readVersion(commitSha) {
+  const log = await getJson(FILE, commitSha);
+  if (!log || !db.isValid(log.data)) throw new SyncError('corrupt', 'That copy could not be read.');
+  return strip(log.data);
 }
 
 // Settings listeners hear when another device's settings arrived here.
@@ -259,7 +319,7 @@ export function syncNow({ quick = false } = {}) {
           const remote = await pull();
           if (remote) db.applyRemote(remote);
         }
-        if (db.fingerprint(db.getState()) === remotePrint) break;
+        if (inSync()) break;
         if (await push()) break;
         if (attempt === 3) throw new SyncError('busy', 'Could not save to GitHub just now. Will try again.');
       }
@@ -293,7 +353,7 @@ export async function connect(token, repo = '') {
   if (info.private === false) throw new SyncError('public', `${repo} is public, so anyone could read your log. Make it private first (or create a private one), then try again.`);
   ls.set('syncToken', token);
   ls.set('syncRepo', repo);
-  sha = null; remotePrint = null;
+  sha = null; remotePrint = null; titlesSha = null; titlesPrint = null;
   await syncNow();
   if (status.state === 'error') { const msg = status.message; disconnect(); throw new SyncError('access', msg); }
   return repo;
@@ -301,19 +361,24 @@ export async function connect(token, repo = '') {
 
 export function disconnect() {
   ls.set('syncToken', ''); ls.set('syncRepo', ''); ls.set('syncAt', '');
-  sha = null; remotePrint = null;
+  sha = null; remotePrint = null; titlesSha = null; titlesPrint = null;
   setStatus('off');
 }
 
 let timer = null;
+let pendingSince = 0;
 let lastPull = 0;
 
 export function start() {
   // Push shortly after any change made on this device.
   db.onChange((_, fromSync) => {
     if (fromSync || !isOn()) return;
+    // Wait for a pause, so tapping Seen on twenty posters is one upload, not
+    // twenty. Never wait more than ten seconds in all, even if changes keep coming.
+    if (!timer) pendingSince = Date.now();
     clearTimeout(timer);
-    timer = setTimeout(() => syncNow({ quick: true }), 1200);
+    const wait = Math.max(0, Math.min(3000, pendingSince + 10000 - Date.now()));
+    timer = setTimeout(() => { timer = null; syncNow({ quick: true }); }, wait);
   });
   // Pull when the app comes back into view or the connection returns.
   const refresh = () => {
@@ -323,6 +388,10 @@ export function start() {
     syncNow();
   };
   document.addEventListener('visibilitychange', refresh);
+  // Leaving the app with a change still waiting: send it now.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && timer && isOn()) { clearTimeout(timer); timer = null; syncNow({ quick: true }); }
+  });
   window.addEventListener('online', () => { lastPull = 0; refresh(); });
   window.addEventListener('focus', refresh);
   if (isOn()) { lastPull = Date.now(); syncNow(); }

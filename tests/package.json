@@ -1,0 +1,8 @@
+{
+  "name": "reel-log-tests",
+  "private": true,
+  "type": "module",
+  "description": "Automatic checks for Reel Log. Run: npm install, then npm test.",
+  "scripts": { "test": "node run.mjs" },
+  "devDependencies": { "playwright": "^1.49.0" }
+}

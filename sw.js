@@ -2,11 +2,20 @@
 // Your log lives in IndexedDB and never goes through here.
 // TMDB answers (title pages, seasons, search) are kept too, so anything you
 // have opened before still shows when there is no signal.
-const VERSION = 'reel-log-v18';
-const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/db.js', 'js/tmdb.js', 'js/sync.js', 'js/stats.js', 'js/ui.js', 'js/context.js', 'js/browse.js', 'js/lists.js', 'js/alerts.js', 'js/themes.js', 'js/badges.js', 'js/badge-detail.js', 'js/people.js', 'js/must-watch.js', 'js/studios.js', 'js/partner.js', 'js/couple.js', 'js/nav.js', 'js/recs.js', 'js/tonight.js', 'js/time.js', 'js/export.js', 'js/watchnote.js', 'js/rank.js', 'js/recap.js', 'js/order.js', 'js/match.js', 'js/streams.js', 'js/offline.js', 'js/favs.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const VERSION = 'reel-log-v19';
+const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/db.js', 'js/tmdb.js', 'js/sync.js', 'js/stats.js', 'js/ui.js', 'js/context.js', 'js/browse.js', 'js/lists.js', 'js/alerts.js', 'js/themes.js', 'js/badges.js', 'js/badge-detail.js', 'js/people.js', 'js/must-watch.js', 'js/studios.js', 'js/partner.js', 'js/couple.js', 'js/nav.js', 'js/recs.js', 'js/tonight.js', 'js/time.js', 'js/export.js', 'js/watchnote.js', 'js/rank.js', 'js/recap.js', 'js/order.js', 'js/match.js', 'js/streams.js', 'js/offline.js', 'js/favs.js', 'js/history.js', 'js/check.js', 'js/wrapped.js', 'js/onthisday.js', 'js/worldmap.js', 'js/world-shapes.js', 'js/money.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const IMAGES = 'reel-log-images';
 const API = 'reel-log-tmdb';
 const API_MAX = 1500;
+// Posters are small (about 15 KB), but a long log has thousands. Keep the most
+// recently saved ones, so the app never quietly fills up the phone (about 40 MB at most).
+const IMAGES_MAX = 2500;
+
+// Oldest first: a cache lists what it holds in the order it was saved.
+async function trim(cache, max) {
+  const keys = await cache.keys();
+  for (const k of keys.slice(0, Math.max(0, keys.length - max))) await cache.delete(k);
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -25,7 +34,10 @@ self.addEventListener('fetch', (e) => {
       const hit = await c.match(e.request);
       if (hit) return hit;
       const res = await fetch(e.request);
-      if (res.ok || res.type === 'opaque') c.put(e.request, res.clone());
+      if (res.ok || res.type === 'opaque') {
+        c.put(e.request, res.clone());
+        if (Math.random() < 0.03) trim(c, IMAGES_MAX);
+      }
       return res;
     }));
     return;
@@ -37,7 +49,7 @@ self.addEventListener('fetch', (e) => {
         const copy = res.clone();
         caches.open(API).then(async (c) => {
           await c.put(e.request, copy);
-          if (Math.random() < 0.05) { const keys = await c.keys(); for (const k of keys.slice(0, Math.max(0, keys.length - API_MAX))) c.delete(k); }
+          if (Math.random() < 0.05) trim(c, API_MAX);
         });
       }
       return res;

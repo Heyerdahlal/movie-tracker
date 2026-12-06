@@ -73,6 +73,12 @@
 //   duels:       { ["<key>|<key>"]: { a, b, w, updatedAt } } head to head
 //                picks (js/rank.js): which of two titles you liked more. One
 //                record per pair, so picking again replaces the old answer.
+//   hidden:      { [key]: { until, updatedAt } } suggestions you pressed ✕ on.
+//                They stay out of Recommended and Picked for you until "until"
+//                (half a year), then may come back. Never a permanent ban.
+//   prices:      { [service]: { monthly, updatedAt } } what a streaming service
+//                costs a month, in kroner, for the money stats.
+//   watches[].price  what a cinema ticket (or rental) cost, in kroner.
 
 const DB_NAME = 'movie-tracker';
 const STORE = 'kv';
@@ -80,7 +86,7 @@ const KEY = 'state';
 export const SCHEMA_VERSION = 1;
 
 function emptyState() {
-  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {}, duels: {} };
+  return { schemaVersion: SCHEMA_VERSION, movies: {}, library: {}, watches: [], deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {}, duels: {}, hidden: {}, prices: {} };
 }
 
 let state = emptyState();
@@ -308,9 +314,11 @@ export function restoreEntry(key, copy) {
 // ---- Dated watches (diary) ------------------------------------------------
 
 // Where, how and with whom. Empty values are left out to keep the log small.
-function context({ where, service, with: people } = {}) {
+function context({ where, service, with: people, price } = {}) {
   const out = {};
   if (where) out.where = where;
+  const kr = Math.round(Number(String(price ?? '').replace(',', '.')) || 0);
+  if (kr > 0 && kr < 100000) out.price = kr;
   if (service && String(service).trim()) out.service = String(service).trim();
   const names = cleanNames(people);
   if (names.length) out.with = names;
@@ -355,11 +363,12 @@ export function addEpisodeWatch({ showId, season, episodes, date, rating = null,
 export function updateWatch(id, patch) {
   const w = state.watches.find((x) => x.id === id);
   if (!w) return;
-  const { where, service, with: people, ...rest } = patch;
+  const { where, service, with: people, price, ...rest } = patch;
   Object.assign(w, rest, { note: (patch.note ?? w.note ?? '').trim(), updatedAt: new Date().toISOString() });
-  if ('where' in patch || 'service' in patch || 'with' in patch) {
-    delete w.where; delete w.service; delete w.with;
-    Object.assign(w, context({ where, service, with: people }));
+  if ('where' in patch || 'service' in patch || 'with' in patch || 'price' in patch) {
+    const keep = { where: 'where' in patch ? where : w.where, service: 'service' in patch ? service : w.service, with: 'with' in patch ? people : w.with, price: 'price' in patch ? price : w.price };
+    delete w.where; delete w.service; delete w.with; delete w.price;
+    Object.assign(w, context(keep));
   }
   if (patch.rating && !isTv(w.movieId)) { const e = entry(w.movieId); e.rating = patch.rating; touch(e); }
   save();
@@ -810,6 +819,91 @@ export function untrack(id) {
 //              titles in a list merge one by one.
 //   goals, collections - per year / per id, the copy changed last wins.
 
+// ---- Hidden suggestions and prices ------------------------------------------
+
+const HIDE_DAYS = 182;
+export function hideSuggestion(key, on = true) {
+  if (!state.hidden) state.hidden = {};
+  const now = new Date();
+  state.hidden[String(key)] = { until: on ? new Date(now.getTime() + HIDE_DAYS * 864e5).toISOString().slice(0, 10) : '', updatedAt: now.toISOString() };
+  save();
+}
+export function isHidden(key, today = new Date().toISOString().slice(0, 10)) {
+  const h = state.hidden?.[String(key)];
+  return !!(h && h.until && h.until > today);
+}
+
+export function getPrices() {
+  return Object.fromEntries(Object.entries(state.prices || {}).filter(([, v]) => v && v.monthly > 0).map(([k, v]) => [k, v.monthly]));
+}
+export function setPrice(service, monthly) {
+  if (!state.prices) state.prices = {};
+  const n = Math.max(0, Math.round(Number(monthly) || 0));
+  state.prices[service] = { monthly: n, updatedAt: new Date().toISOString() };
+  save();
+}
+
+// ---- Going back to an earlier version ----------------------------------------
+// Make the log exactly what it was in an older copy, and make that stick on
+// every device: everything in the old copy is stamped as changed now, so it
+// wins every merge, and anything added since is removed in a way that merges
+// too (a delete marker for diary entries, a cleared entry for titles).
+// Title details (posters, runtimes) are kept, since they are only a cache.
+export function restoreTo(old) {
+  old = migrate(old || {});
+  const now = new Date().toISOString();
+  const cur = state;
+  const next = { ...cur, ...emptyState(), movies: { ...old.movies, ...cur.movies } };
+  next.deletedWatches = { ...(cur.deletedWatches || {}) };
+
+  for (const k of new Set([...Object.keys(cur.library || {}), ...Object.keys(old.library || {})])) {
+    const o = old.library?.[k], c = cur.library?.[k];
+    const seasons = new Set([...Object.keys(o?.eps || {}), ...Object.keys(c?.eps || {})]);
+    const eps = {};
+    for (const n of seasons) eps[n] = { r: o?.eps?.[n]?.r || '', at: now };
+    const e = o ? { ...o } : { seen: false, rating: null, watchlist: false, watchlistAddedAt: null, seenMarkedAt: null };
+    if (isTv(k) || o?.eps || c?.eps) { e.kind = 'tv'; e.eps = eps; e.dropped = o?.dropped || null; e.droppedAt = now; }
+    e.updatedAt = now;
+    next.library[k] = e;
+  }
+
+  const oldIds = new Set((old.watches || []).map((w) => w.id));
+  for (const w of cur.watches || []) if (!oldIds.has(w.id)) next.deletedWatches[w.id] = now;
+  next.watches = (old.watches || []).map((w) => ({ ...w, updatedAt: now }));
+  for (const id of oldIds) delete next.deletedWatches[id];
+
+  for (const id of new Set([...Object.keys(cur.lists || {}), ...Object.keys(old.lists || {})])) {
+    const o = old.lists?.[id], c = cur.lists?.[id];
+    if (!o) { next.lists[id] = { ...c, deletedAt: now, updatedAt: now }; continue; }
+    const items = {};
+    for (const k of new Set([...Object.keys(o.items || {}), ...Object.keys(c?.items || {})])) items[k] = { on: !!o.items?.[k]?.on, at: now };
+    next.lists[id] = { ...o, items, updatedAt: now };
+  }
+
+  const restamp = (part, gone) => {
+    const out = {};
+    for (const id of new Set([...Object.keys(cur[part] || {}), ...Object.keys(old[part] || {})])) {
+      const o = old[part]?.[id], c = cur[part]?.[id];
+      if (o) out[id] = { ...o, updatedAt: now };
+      else if (gone) out[id] = { ...gone(c), updatedAt: now };
+      else out[id] = c;
+    }
+    return out;
+  };
+  next.goals = restamp('goals', () => ({ films: 0, episodes: 0, hours: 0 }));
+  next.collections = restamp('collections', (c) => ({ ...c, removed: true }));
+  next.duels = restamp('duels');
+  next.hidden = restamp('hidden');
+  next.prices = restamp('prices');
+  for (const part of new Set([...Object.keys(cur.couple || {}), ...Object.keys(old.couple || {})])) {
+    const c = cur.couple?.[part] || {}, o = old.couple?.[part] || {};
+    next.couple[part] = { ...c, ...Object.fromEntries(Object.entries(o).map(([id, v]) => [id, { ...v, updatedAt: now }])) };
+  }
+  state = next;
+  save();
+  return state;
+}
+
 const stamp = (w) => w.updatedAt || w.createdAt || '';
 const later = (a, b) => ((a || '') >= (b || '') ? a : b);
 
@@ -862,6 +956,8 @@ export function merge(a, b) {
   out.goals = newestById(a.goals, b.goals);
   out.collections = newestById(a.collections, b.collections);
   out.duels = newestById(a.duels, b.duels);
+  out.hidden = newestById(a.hidden, b.hidden);
+  out.prices = newestById(a.prices, b.prices);
   for (const part of new Set([...Object.keys(a.couple || {}), ...Object.keys(b.couple || {})])) {
     out.couple[part] = newestById(a.couple?.[part], b.couple?.[part]);
   }

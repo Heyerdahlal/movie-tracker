@@ -39,6 +39,7 @@ export function fields(existing = null, key = null) {
     <div class="chip-pick" role="radiogroup" aria-label="Where">${Object.entries(PLACES).map(([k, v]) => `<label class="chip-radio"><input type="radio" name="where" value="${k}" ${where === k ? 'checked' : ''}><span>${PLACE_ICON[k]} ${esc(v)}</span></label>`).join('')}</div>
     <label class="svc" ${where === 'cinema' ? 'hidden' : ''}>Watched on <input type="text" name="service" list="svcList" value="${esc(service)}" placeholder="Netflix, Blu-ray, NRK TV…" autocomplete="off" enterkeyhint="next">
       <datalist id="svcList">${suggest.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+    <label class="price" ${paidFor(where, service) || existing?.price ? '' : 'hidden'}>Paid <input type="number" name="price" inputmode="numeric" min="0" step="1" value="${existing?.price || ''}" placeholder="kr" aria-label="What it cost, in kroner"> <span class="muted small">kr, for the money stats</span></label>
     ${prov?.stream?.length && !service ? `<div class="chip-pick small svc-quick">${prov.stream.slice(0, 4).map((p) => `<button type="button" class="chip" data-svc="${esc(p.name)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
     <div class="with-box">
       <span class="label">With</span>
@@ -48,8 +49,15 @@ export function fields(existing = null, key = null) {
   </fieldset>`;
 }
 
+// A cinema ticket, a rental or a digital purchase has a price worth noting.
+const PAID = /rent|bought|buy|kjøp|lei|purchase|store/i;
+export const paidFor = (where, service) => where === 'cinema' || PAID.test(service || '');
+
 export function bind(root) {
   const svc = root.querySelector('.svc');
+  const price = root.querySelector('.price');
+  const showPrice = () => { if (price) price.hidden = !paidFor(root.querySelector('input[name=where]:checked')?.value || '', root.querySelector('input[name=service]')?.value) && !price.querySelector('input').value; };
+  root.querySelector('input[name=service]')?.addEventListener('input', showPrice);
   const quick = root.querySelector('.svc-quick');
   let lastWhere = root.querySelector('input[name=where]:checked')?.value || '';
   root.querySelectorAll('input[name=where]').forEach((r) => {
@@ -59,6 +67,7 @@ export function bind(root) {
       const cinema = lastWhere === 'cinema';
       svc.hidden = cinema;
       if (quick) quick.hidden = cinema;
+      showPrice();
     });
   });
   root.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { root.querySelector('input[name=service]').value = b.dataset.svc; quick.hidden = true; }));
@@ -84,7 +93,8 @@ export function read(form) {
   const fd = new FormData(form);
   const people = [...fd.getAll('with'), ...String(fd.get('withNew') || '').split(',')];
   const where = fd.get('where') || '';
-  return { where, service: where === 'cinema' ? '' : fd.get('service') || '', with: db.cleanNames(people) };
+  const service = where === 'cinema' ? '' : fd.get('service') || '';
+  return { where, service, with: db.cleanNames(people), price: paidFor(where, service) || fd.get('price') ? fd.get('price') || '' : '' };
 }
 
 // Short line for diary rows: "🎟 Cinema · with Ida, Jon"
@@ -92,6 +102,7 @@ export function summary(w) {
   const bits = [];
   if (w.where) bits.push(`${PLACE_ICON[w.where] || ''} ${PLACES[w.where] || w.where}`);
   if (w.service) bits.push(w.service);
+  if (w.price) bits.push(`${w.price} kr`);
   if (w.with?.length) bits.push(`with ${w.with.join(', ')}`);
   return bits.join(' · ');
 }

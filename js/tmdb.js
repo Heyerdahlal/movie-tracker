@@ -341,6 +341,28 @@ export async function findMovie(title, year) {
   return r.filter(same).sort((a, b) => b.votes - a.votes)[0] || r.sort((a, b) => b.votes - a.votes)[0] || null;
 }
 
+// The same match, explained, for the list check in Settings: "exact" when the
+// name matches, "close" when only the most voted film of that year was found
+// (often right, sometimes a different film), "none" when nothing was found.
+export async function explainMatch(title, year) {
+  const data = await get('/search/movie', { query: title, include_adult: 'false' });
+  const all = (data.results || []).map((m) => item(m, 'movie'));
+  const r = all.filter((x) => Math.abs(Number(x.year) - year) <= 1);
+  const same = (x) => norm(x.title) === norm(title) || norm(x.originalTitle) === norm(title);
+  const exact = r.filter(same).sort((a, b) => b.votes - a.votes)[0];
+  if (exact) return { how: 'exact', it: exact, yearOff: Number(exact.year) !== year };
+  const close = r.sort((a, b) => b.votes - a.votes)[0];
+  if (close) return { how: 'close', it: close };
+  const other = all.filter(same).sort((a, b) => b.votes - a.votes)[0];
+  return { how: 'none', it: null, hint: other ? `${other.title} (${other.year})` : '' };
+}
+
+export async function explainPerson(name) {
+  const data = await get('/search/person', { query: name, include_adult: 'false' });
+  const p = pickByName(data.results || [], name);
+  return p ? { id: p.id, name: p.name, same: norm(p.name) === norm(name) } : null;
+}
+
 // ---- Franchises (TMDB collections) ---------------------------------------------
 
 export async function searchCollections(query) {

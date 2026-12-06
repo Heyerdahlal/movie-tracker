@@ -37,18 +37,19 @@ export function isSeen(key) {
   return db.isWatched(key);
 }
 
-function cell(it) {
+function cell(it, dismiss = false) {
   const st = itemState(it);
   const key = keyOf(it);
   return `<li class="seen-cell ${st.seen ? 'is-seen' : ''}" data-key="${esc(key)}">
     <a href="${linkFor(key)}" title="${esc(it.title)} ${esc(it.year)}">${poster(it.posterPath, it.title)}</a>
+    ${dismiss ? `<button type="button" class="hide-btn" data-hide="${esc(key)}" aria-label="Not for me: hide ${esc(it.title)} for now" title="Not now">✕</button>` : ''}
     <button type="button" class="seen-btn ${st.seen ? 'on' : ''} ${st.part ? 'part' : ''}" data-seen="${esc(key)}" aria-pressed="${st.seen}" aria-label="${esc(it.title)}: ${st.seen ? 'seen' : 'mark as seen'}">${esc(st.label)}</button>
     <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.character ? ` · ${esc(it.character)}` : ''}</span></span>
   </li>`;
 }
 
-export function seenGrid(items) {
-  return `<ul class="grid seen-grid">${items.map(cell).join('')}</ul>`;
+export function seenGrid(items, { dismiss = false } = {}) {
+  return `<ul class="grid seen-grid">${items.map((it) => cell(it, dismiss)).join('')}</ul>`;
 }
 
 // Update buttons in place so the page doesn't jump while you tap through it.
