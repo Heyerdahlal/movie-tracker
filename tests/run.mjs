@@ -387,22 +387,52 @@ await test('year heatmap colours days and shows what a day held', async () => {
   await a.close();
 });
 
-await test('bingo ticks squares from the diary, same card for both', async () => {
+await test('bingo: a personal card each, together squares, and a race to fill it', async () => {
   const a = await open({ partner: true });
+  await a.page.waitForTimeout(800);
   const r = await a.page.evaluate(async () => {
     const b = await import('/js/bingo.js');
+    const db = await import('/js/db.js');
+    const p = await import('/js/partner.js');
     const ym = new Date().toISOString().slice(0, 7);
-    const c1 = b.card(ym).squares.map((x) => x.id), c2 = b.card(ym).squares.map((x) => x.id);
-    // A made-up month where every kind of square can tick.
-    const st = { movies: { 1: { id: 1, title: 'A', year: '1965', genres: ['Horror'], runtime: 80, originalLanguage: 'ko', countries: ['KR'] } }, library: {}, watches: [{ id: 'x', movieId: '1', date: '2030-05-03', where: 'cinema', with: ['Anne'], rating: 5 }] };
-    const all = Object.fromEntries(b.SQUARES.filter((s) => s.test).map((s) => [s.id, !!s.test({ w: st.watches[0], m: st.movies[1] }, { buddy: 'Anne', year: '2030' })]));
-    return { same: c1.join() === c2.join(), n: c1.length, year: b.card('2030').squares.length, all };
+    const ids = (c) => c.squares.map((x) => x.id).join();
+    const mine = b.card(ym, { self: db.getState(), duo: true }), again = b.card(ym, { self: db.getState(), duo: true });
+    const hers = b.card(ym, { self: p.log(), duo: true });
+    // Habits from the year before: lots of K-drama for one person, reality TV for the other.
+    const show = (id, lang, genres) => ({ id, kind: 'tv', title: `S${id}`, originalLanguage: lang, genres, seasons: [{ n: 1, runtime: 60 }] });
+    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2029-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
+    const him = { movies: { 'tv:1': show(1, 'ko', ['Drama']) }, library: {}, watches: eps('tv:1', 12) };
+    const her = { movies: { 'tv:2': show(2, 'en', ['Reality']) }, library: {}, watches: eps('tv:2', 12) };
+    const texts = (st) => b.card('2030-01', { self: st, duo: true }).squares;
+    const hc = texts(him), sc = texts(her);
+    // The together squares.
+    const T = Object.fromEntries(b.TOGETHER.map((t) => [t.id, t]));
+    const e = { w: { movieId: '9', date: '2030-01-05', rating: 4, with: ['Anne'] }, m: { id: 9 }, rewatch: false };
+    const other = { library: { 9: { rating: 4, watchlist: true } }, watches: [] };
+    const tog = ['t:with', 't:fav', 't:list', 't:same', 't:first'].map((id) => T[id].test(e, { buddy: 'Anne', other }));
+    const seenAlready = T['t:first'].test(e, { buddy: 'Anne', other: { library: { 9: { seen: true } } } });
+    const crd = { squares: [{ id: 'a' }, { id: 'b' }, { id: 'free', free: true }] };
+    return {
+      stable: ids(mine) === ids(again), differ: ids(mine) !== ids(hers), n: mine.squares.length, year: b.card('2030', { self: db.getState(), duo: true }).squares.length,
+      together: mine.squares.filter((x) => x.kind === 'together').length, solo: b.card(ym, { self: db.getState(), duo: false }).squares.filter((x) => x.kind === 'together').length,
+      kdrama: hc.some((x) => x.kind === 'mine' && x.text === 'A K-drama episode'), reality: sc.some((x) => x.kind === 'mine' && x.text === 'Some reality TV'), herKdrama: sc.some((x) => x.kind === 'mine' && /K-drama/.test(x.text)),
+      tog, seenAlready,
+      filled: b.filledOn(crd, { a: { w: { date: '2030-01-03' } }, b: { w: { date: '2030-01-09' } } }), notYet: b.filledOn(crd, { a: { w: { date: '2030-01-03' } } }),
+      win: [b.winner('2030-01-09', '2030-01-12'), b.winner('', '2030-01-12'), b.winner('2030-01-09', '2030-01-09'), b.winner('', '')],
+    };
   });
-  assert(r.same && r.n === 16 && r.year === 25, JSON.stringify(r));
-  for (const id of ['cinema', 'together', 'classic', 'horror', 'short', 'ten', 'asia']) assert(r.all[id], `square ${id} should tick`);
+  assert(r.stable && r.differ && r.n === 16 && r.year === 25 && r.together === 3 && r.solo === 0, JSON.stringify(r));
+  assert(r.kdrama && r.reality && !r.herKdrama, `habit squares: ${JSON.stringify(r)}`);
+  assert(r.tog.every(Boolean) && !r.seenAlready, `together squares: ${JSON.stringify(r.tog)}`);
+  assert(r.filled === '2030-01-09' && r.notYet === '' && r.win.join() === 'me,them,tie,', JSON.stringify(r));
   await go(a.page, '#/bingo');
-  const t = await text(a.page);
-  assert(/of 16/.test(t) && /Anne/.test(t), t.slice(0, 300));
+  let t = await text(a.page);
+  assert(/of 16/.test(t) && /Anne: \d+ of 16/.test(t) && /different card/.test(t) && /when they fill it/.test(t), t.slice(0, 600));
+  await a.page.click('#secret');
+  await a.page.waitForTimeout(200);
+  const secret = await a.page.evaluate(async () => (await import('/js/bingo.js')).isSecret());
+  t = await text(a.page);
+  assert(secret && /only sees that you're playing/.test(t), 'secret choice saved');
   noErrors(a.errors, 'bingo');
   await a.close();
 });

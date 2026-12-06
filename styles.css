@@ -1046,3 +1046,7 @@ body.festive::before {
 .layout-move { display: flex; gap: 4px; }
 .layout-move .chip { min-width: 40px; }
 .layout-list .check input { flex: none; margin-top: 3px; }
+.bkind { position: absolute; top: 3px; left: 5px; font-style: normal; font-size: 0.7rem; color: var(--muted); }
+.bsq.on .bkind { color: var(--accent); }
+.bingo-race .bingo-verdict { font-size: 1.15rem; font-weight: 700; margin: 0 0 6px; }
+.bingo-race .bingo { margin-top: 12px; }
