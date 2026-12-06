@@ -112,8 +112,8 @@ const DETAIL = {
   'anime-eps': (b, f) => [{ title: 'Anime series', items: f.shows.filter((x) => f.anime(x.m)).sort((a, c) => c.p.episodesSeen - a.p.episodesSeen).map((x) => showItem(x)), empty: 'No anime series yet.' }],
   languages: (b, f) => grouped([...f.movies.map((m) => [m.originalLanguage, filmItem(m, m.year || '')]), ...f.shows.map((x) => [x.m.originalLanguage, showItem(x)])].filter(([k]) => k), (k) => stats.languageName(k)),
   countries: (b, f) => grouped([
-    ...f.movies.flatMap((m) => (m.countries || []).map((c) => [c, filmItem(m, m.year || '')])),
-    ...f.shows.flatMap((x) => (x.m.countries || []).map((c) => [c, showItem(x, 'Show')])),
+    ...f.movies.flatMap((m) => db.countriesOf(m).map((c) => [c, filmItem(m, m.year || '')])),
+    ...f.shows.flatMap((x) => db.countriesOf(x.m).map((c) => [c, showItem(x, 'Show')])),
   ], (k) => regionName(k)),
   decades: (b, f) => {
     const now = Math.floor(new Date().getFullYear() / 10) * 10;

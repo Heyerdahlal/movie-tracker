@@ -175,6 +175,18 @@ export function filmMinutes(m) {
   return m.releaseDate && m.releaseDate > today ? 0 : TYPICAL_FILM;
 }
 
+// The one country a title is from, for the world map and country stats.
+// Films: TMDB's country of origin (not every co-producing country, which made
+// Avatar count for Australia and South Korea). Shows: their origin country.
+// Older saved films without it fall back to their production countries until
+// their details are refreshed.
+export function countriesOf(m) {
+  if (!m) return [];
+  if (m.kind === 'tv') return (m.countries || []).slice(0, 1);
+  if (Array.isArray(m.origin)) return m.origin.length ? m.origin.slice(0, 1) : (m.countries || []).slice(0, 1);
+  return m.countries || [];
+}
+
 export const isTv = (key) => String(key).startsWith('tv:');
 export const showKey = (id) => (isTv(id) ? String(id) : `tv:${id}`);
 export const tmdbIdOf = (key) => String(key).replace(/^tv:/, '');

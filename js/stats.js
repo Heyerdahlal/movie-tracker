@@ -190,7 +190,7 @@ export function compute(period = 'all', today = new Date()) {
     const yr = Number(m.year);
     if (yr) bump(decades, Math.floor(yr / 10) * 10, { ...base, label: `${Math.floor(yr / 10) * 10}s` });
     if (m.originalLanguage) bump(languages, m.originalLanguage, { ...base, label: languageName(m.originalLanguage) });
-    for (const c of (m.countries || []).slice(0, 2)) bump(countries, c, base);
+    for (const c of db.countriesOf(m)) bump(countries, c, base);
     if (x.kind === 'movie') for (const d of m.directors || []) bump(directors, d.id ?? d.name, { ...base, label: d.name });
     for (const a of (m.cast || []).slice(0, 8)) bump(actors, a.id ?? a.name, { ...base, label: a.name });
   }

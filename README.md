@@ -123,7 +123,7 @@ with your key, reporting any that match a different film or none.
   Home shows it from 1 December to 15 January.
 - **On this day** (Home): what you and your partner watched on today's date
   in earlier years.
-- **World map** (`#/map`): countries the films and shows come from, coloured
+- **World map** (`#/map`): each film's one country of origin on TMDB (not every co-producing country) and each show's home country, coloured
   by how many, for this year, any earlier year, or all time. Shapes are
   Natural Earth (public domain) via world-atlas, in `js/world-shapes.js`.
 - **Money** (Stats): a price on cinema trips and rentals, what each streaming

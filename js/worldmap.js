@@ -4,11 +4,37 @@
 // all time (everything you've seen, dated or not). Tap a country for its titles.
 
 import * as db from './db.js';
+import * as tmdb from './tmdb.js';
 import { VIEW, SPHERE, SHAPES, DOTS } from './world-shapes.js';
 import { app, esc, plural, poster, linkFor } from './ui.js';
 import { regionName } from './browse.js';
 
 const ALL_COUNTRIES = 195; // UN members and observers, for "x of 195"
+
+// Films saved before the map used one country of origin get it filled in.
+// Runs once per session from the map page, a few at a time.
+let filling = null;
+export function missingOrigin(state = db.getState()) {
+  const out = new Set();
+  for (const w of state.watches || []) if (!db.isTv(w.movieId)) out.add(w.movieId);
+  for (const [k, e] of Object.entries(state.library || {})) if (!db.isTv(k) && e.seen) out.add(k);
+  return [...out].filter((k) => state.movies?.[k] && !state.movies[k].partial && state.movies[k].origin === undefined);
+}
+export function fillOrigins(onProgress) {
+  if (filling) return filling;
+  const todo = missingOrigin();
+  if (!todo.length || !tmdb.hasKey()) return Promise.resolve();
+  let i = 0, done = 0;
+  const worker = async () => {
+    while (i < todo.length) {
+      const id = todo[i++];
+      try { db.saveMovie(await tmdb.details(id)); } catch (e) { if (e.message === 'BAD_KEY' || e.message === 'NO_KEY') { i = todo.length; } }
+      onProgress?.(++done, todo.length);
+    }
+  };
+  filling = Promise.all([worker(), worker(), worker(), worker(), worker()]).finally(() => { filling = null; });
+  return filling;
+}
 
 // { code -> [key, ...] } for a log. year: '2026' or 'all'. kind: 'both' | 'movie' | 'tv'.
 export function byCountry(state, year = 'all', kind = 'both') {
@@ -24,7 +50,7 @@ export function byCountry(state, year = 'all', kind = 'both') {
   for (const k of keys) {
     const tv = db.isTv(k);
     if ((kind === 'movie' && tv) || (kind === 'tv' && !tv)) continue;
-    for (const c of new Set(s.movies[k]?.countries || [])) {
+    for (const c of db.countriesOf(s.movies[k])) {
       if (!out.has(c)) out.set(c, []);
       out.get(c).push(k);
     }
@@ -51,6 +77,7 @@ export function mapView(view, _, params) {
   let sel = params?.get('c') || '';
   const url = () => { const q = new URLSearchParams(); if (year !== thisYear) q.set('y', year); if (kind !== 'both') q.set('k', kind); if (sel) q.set('c', sel); return `#/map${q.toString() ? `?${q}` : ''}`; };
 
+  let progress = '';
   const render = () => {
     const s = db.getState();
     const counts = byCountry(s, year, kind);
@@ -70,7 +97,8 @@ export function mapView(view, _, params) {
         <p class="map-count"><b>${counts.size}</b> ${counts.size === 1 ? 'country' : 'countries'} ${year === 'all' ? 'all time' : year === thisYear ? 'so far this year' : `in ${year}`} <span class="muted small">of ${ALL_COUNTRIES}${year !== 'all' ? ` · ${allCount} all time` : ''}</span></p>
         ${mapSvg(counts, { selected: sel })}
         <p class="map-legend small"><span><i class="lvl1"></i>1</span><span><i class="lvl2"></i>2–4</span><span><i class="lvl3"></i>5–19</span><span><i class="lvl4"></i>20–99</span><span><i class="lvl5"></i>100+</span></p>
-        <p class="muted small">${year === 'all' ? 'Everything you have seen, with or without a date.' : 'Titles with a diary entry that year.'} A film made by several countries colours in each of them. Tap a country to see its titles.</p>
+        <p class="muted small">${year === 'all' ? 'Everything you have seen, with or without a date.' : 'Titles with a diary entry that year.'} Each film counts for its one country of origin on TMDB, each show for its home country. Tap a country to see its titles.</p>
+        ${progress ? `<p class="small">Updating countries for older entries… ${progress}</p>` : ''}
       </section>
       ${sel ? `<section class="panel"><div class="section-head"><h2>${esc(regionName(sel))}</h2><span class="muted small">${plural(titles.length, 'title')}</span></div>
         ${titles.length ? `<div class="row-scroll wrap">${titles.slice(0, 60).map((k) => `<a class="mini" href="${linkFor(k)}">${poster(s.movies[k]?.posterPath, s.movies[k]?.title || '')}<span class="mini-meta"><span class="cell-title">${esc(s.movies[k]?.title || '')}</span><span class="muted">${esc(s.movies[k]?.year || '')}</span></span></a>`).join('')}</div>` : '<p class="muted small">Nothing from here yet.</p>'}</section>` : ''}
@@ -86,6 +114,13 @@ export function mapView(view, _, params) {
   };
   view.refresh = render;
   render();
+  if (missingOrigin().length && tmdb.hasKey()) {
+    let last = 0;
+    fillOrigins((done, total) => {
+      progress = done < total ? `${done} of ${total}` : '';
+      if (!view.dead && (Date.now() - last > 800 || done === total)) { last = Date.now(); render(); }
+    }).then(() => { progress = ''; if (!view.dead) render(); });
+  }
 }
 
 // Small map for the Stats page, linking to the full one.

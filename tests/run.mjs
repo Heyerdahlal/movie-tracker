@@ -254,21 +254,26 @@ await test('On this day shows last year\'s watch, and the partner\'s', async () 
   await a.close();
 });
 
-await test('world map counts countries this year and all time', async () => {
+await test('world map counts one country of origin per film', async () => {
   const a = await open();
   await go(a.page, '#/map');
+  // Older saved films get their country of origin filled in from TMDB.
+  await a.page.waitForFunction(async () => { const w = await import('/js/worldmap.js'); return w.missingOrigin().length === 0; }, null, { timeout: 10000 });
+  await go(a.page, '#/stats'); await go(a.page, '#/map');
   let t = await a.page.$eval('.map-count', (e) => e.innerText);
-  // This year: Parasite (KR), Dune (US, CA), Crash Landing on You (KR) -> 3.
-  assert(/^3 countries/.test(t), `this year: ${t}`);
+  // This year: Parasite (KR), Dune (US; Canada co-produced but doesn't count), Crash Landing on You (KR).
+  assert(/^2 countries/.test(t), `this year: ${t}`);
   await a.page.click('[data-y="all"]');
   t = await a.page.$eval('.map-count', (e) => e.innerText);
-  // All time adds JP, HK (a dot) and US from The Thing: KR, US, CA, JP, HK = 5.
-  assert(/^5 countries/.test(t), `all time: ${t}`);
+  // All time adds Spirited Away (JP), Infernal Affairs (HK, a dot), The Thing (US).
+  assert(/^4 countries/.test(t), `all time: ${t}`);
   const lit = await a.page.$$eval('.world .land:not(.lvl0)', (els) => els.map((e) => e.dataset.c).sort());
-  assert(lit.join() === 'CA,HK,JP,KR,US', `coloured: ${lit}`);
+  assert(lit.join() === 'HK,JP,KR,US', `coloured: ${lit}`);
   await a.page.click('.world [data-c="KR"]');
   t = await text(a.page);
   assert(/Crash Landing on You/.test(t), 'tapping Korea lists its titles');
+  const one = await a.page.evaluate(async () => { const db = await import('/js/db.js'); return [db.countriesOf({ countries: ['AU', 'KR', 'US'], origin: ['US'] }), db.countriesOf({ countries: ['MX', 'US'] }), db.countriesOf({ kind: 'tv', countries: ['KR'] })]; });
+  assert(JSON.stringify(one) === '[["US"],["MX","US"],["KR"]]', JSON.stringify(one));
   noErrors(a.errors, 'map');
   await a.close();
 });

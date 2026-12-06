@@ -108,7 +108,7 @@ function facts() {
   const langs = new Set(), countries = new Set(), decades = new Set();
   for (const m of [...movies, ...shows.map((x) => x.m)]) {
     if (m.originalLanguage) langs.add(m.originalLanguage);
-    for (const k of m.countries || []) countries.add(k);
+    for (const k of db.countriesOf(m)) countries.add(k);
   }
   for (const m of movies) if (m.year) decades.add(m.year.slice(0, 3));
 
