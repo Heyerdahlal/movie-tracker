@@ -139,6 +139,7 @@ export async function details(id) {
     writers: crew.filter((c) => c.department === 'Writing').slice(0, 4).map((c) => ({ id: c.id, name: c.name })),
     cast: (m.credits?.cast || []).slice(0, 12).map((c) => ({ id: c.id, name: c.name, character: c.character, profilePath: c.profile_path })),
     countries: (m.production_countries || []).map((c) => c.iso_3166_1),
+    origin: m.origin_country || [],
     originalLanguage: m.original_language,
     overview: m.overview,
     tagline: m.tagline,

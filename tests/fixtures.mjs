@@ -79,7 +79,7 @@ export function tmdbAnswer(url) {
   if (/^\/movie\/\d+$/.test(p)) {
     const id = Number(p.split('/')[2]);
     const k = known[String(id)];
-    return { ...tmdbItem(id, k?.title || `Film ${id}`, Number(k?.year) || 2010), runtime: 100, genres: [{ id: 18, name: 'Drama' }], production_countries: (k?.countries || ['US']).map((c) => ({ iso_3166_1: c })), credits: { cast: [], crew: [] }, keywords: { keywords: [] }, videos: { results: [] }, production_companies: [] };
+    return { ...tmdbItem(id, k?.title || `Film ${id}`, Number(k?.year) || 2010), runtime: 100, genres: [{ id: 18, name: 'Drama' }], production_countries: (k?.countries || ['US']).map((c) => ({ iso_3166_1: c })), origin_country: (k?.countries || ['US']).slice(0, 1), credits: { cast: [], crew: [] }, keywords: { keywords: [] }, videos: { results: [] }, production_companies: [] };
   }
   if (/^\/tv\/\d+\/season\/\d+$/.test(p)) {
     return { name: 'Season 1', episodes: Array.from({ length: 16 }, (_, i) => ({ episode_number: i + 1, name: `Episode ${i + 1}`, air_date: '2020-01-01', runtime: 60, vote_average: 7 + (i % 5) * 0.5, vote_count: 20 })) };
