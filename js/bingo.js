@@ -51,8 +51,6 @@ export const SQUARES = [
   { id: 'short', text: 'A film under 90 minutes', test: (e) => film(e) && e.m?.runtime > 0 && e.m.runtime < 90 },
   { id: 'franchise', text: 'A film in a franchise', test: (e) => film(e) && !!e.m?.collection },
   { id: 'rewatch', text: 'A rewatch', test: (e) => e.rewatch },
-  { id: 'ten', text: 'Rate something 10/10', test: (e) => e.w.rating === 5 },
-  { id: 'low', text: 'Rate something 4/10 or lower', test: (e) => e.w.rating && e.w.rating <= 2 },
   { id: 'pilot', text: 'Start a new show', test: (e) => !film(e) && Number(e.w.season) === 1 && db.parseRanges(e.w.eps).includes(1) },
   { id: 'binge', text: '5 episodes in one day', all: (es) => { const n = new Map(); for (const e of es) if (!film(e)) n.set(e.w.date, (n.get(e.w.date) || 0) + db.rangeSize(e.w.eps)); return es.find((e) => !film(e) && n.get(e.w.date) >= 5) || null; } },
   { id: 'double', text: 'Two films in one day', all: (es) => { const n = new Map(); for (const e of es) if (film(e)) n.set(e.w.date, (n.get(e.w.date) || 0) + 1); return es.find((e) => film(e) && n.get(e.w.date) >= 2) || null; } },
@@ -84,7 +82,6 @@ export const TOGETHER = [
   { id: 't:cinema', text: 'A cinema trip with {buddy}', test: (e, c) => e.w.where === 'cinema' && withBuddy(e, c) },
   { id: 't:fav', text: 'A film {buddy} rated 8/10 or more', test: (e, c) => film(e) && (theirEntry(c, e.w.movieId).rating || 0) >= 4 },
   { id: 't:list', text: "Something from {buddy}'s watchlist", test: (e, c) => !!theirEntry(c, e.w.movieId).watchlist },
-  { id: 't:same', text: 'Give a film the same score as {buddy}', test: (e, c) => film(e) && !!e.w.rating && theirEntry(c, e.w.movieId).rating === e.w.rating },
   { id: 't:first', text: 'A film new to you both, together', test: (e, c) => film(e) && !e.rewatch && withBuddy(e, c) && !seenBy(c.other, e.w.movieId, e.w.date) },
 ];
 
