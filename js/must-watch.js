@@ -298,7 +298,7 @@ export const CULT_COMEDY = parse(`
 Harold and Maude|1971
 Monty Python and the Holy Grail|1975
 The Rocky Horror Picture Show|1975
-Monty Python's Life of Brian|1979
+Life of Brian|1979
 Airplane!|1980
 Caddyshack|1980
 The Blues Brothers|1980
@@ -402,7 +402,7 @@ export const CULT_ASIA = parse(`
 House|1977
 Drunken Master|1978
 The 36th Chamber of Shaolin|1978
-Five Deadly Venoms|1978
+The Five Venoms|1978
 Angel's Egg|1985
 A Chinese Ghost Story|1987
 Wicked City|1987
@@ -418,7 +418,7 @@ Memories|1995
 Fallen Angels|1995
 Perfect Blue|1997
 Hana-bi|1997
-The End of Evangelion|1997
+Neon Genesis Evangelion: The End of Evangelion|1997
 Audition|1999
 Battle Royale|2000
 Vampire Hunter D: Bloodlust|2000
@@ -446,7 +446,7 @@ Pink Flamingos|1972
 The Holy Mountain|1973
 Female Trouble|1974
 Eraserhead|1977
-The Forbidden Zone|1980
+Forbidden Zone|1980
 Liquid Sky|1982
 Blue Velvet|1986
 Santa Sangre|1989

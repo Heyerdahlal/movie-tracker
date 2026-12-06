@@ -21,7 +21,7 @@ export const ORDERS = [
     'Shang-Chi and the Legend of the Ten Rings|2021', 'Eternals|2021', 'Spider-Man: Far From Home|2019', 'Spider-Man: No Way Home|2021',
     'Doctor Strange in the Multiverse of Madness|2022', 'Thor: Love and Thunder|2022', 'Black Panther: Wakanda Forever|2022', 'Ant-Man and the Wasp: Quantumania|2023',
     'Guardians of the Galaxy Vol. 3|2023', 'The Marvels|2023', 'Deadpool & Wolverine|2024', 'Captain America: Brave New World|2025', 'Thunderbolts*|2025',
-    'The Fantastic Four: First Steps|2025'] },
+    'The Fantastic 4: First Steps|2025'] },
   { id: 'starwars', name: 'Star Wars', note: 'The Skywalker saga plus the two standalone films.', story: [
     'Star Wars: Episode I - The Phantom Menace|1999', 'Star Wars: Episode II - Attack of the Clones|2002', 'Star Wars: Episode III - Revenge of the Sith|2005',
     'Solo: A Star Wars Story|2018', 'Rogue One: A Star Wars Story|2016', 'Star Wars|1977', 'The Empire Strikes Back|1980', 'Return of the Jedi|1983',

@@ -335,10 +335,7 @@ export async function personId(name) {
 // A title from a hand-picked list, matched by name and year. Among results
 // released within a year of it, an exact title wins, then the most voted one.
 export async function findMovie(title, year) {
-  const data = await get('/search/movie', { query: title, include_adult: 'false' });
-  const r = (data.results || []).map((m) => item(m, 'movie')).filter((x) => Math.abs(Number(x.year) - year) <= 1);
-  const same = (x) => norm(x.title) === norm(title) || norm(x.originalTitle) === norm(title);
-  return r.filter(same).sort((a, b) => b.votes - a.votes)[0] || r.sort((a, b) => b.votes - a.votes)[0] || null;
+  return (await explainMatch(title, year)).it;
 }
 
 // The same match, explained, for the list check in Settings: "exact" when the
@@ -347,13 +344,20 @@ export async function findMovie(title, year) {
 export async function explainMatch(title, year) {
   const data = await get('/search/movie', { query: title, include_adult: 'false' });
   const all = (data.results || []).map((m) => item(m, 'movie'));
-  const r = all.filter((x) => Math.abs(Number(x.year) - year) <= 1);
+  const off = (x) => Math.abs(Number(x.year) - year);
+  const byVotes = (a, b) => b.votes - a.votes;
   const same = (x) => norm(x.title) === norm(title) || norm(x.originalTitle) === norm(title);
-  const exact = r.filter(same).sort((a, b) => b.votes - a.votes)[0];
+  // The same name within a year either way; then within three years, since
+  // TMDB sometimes dates a film by a later release (The Evil Dead: 1981 or 1983).
+  const exact = all.filter((x) => same(x) && off(x) <= 1).sort(byVotes)[0] || all.filter((x) => same(x) && off(x) <= 3).sort(byVotes)[0];
   if (exact) return { how: 'exact', it: exact, yearOff: Number(exact.year) !== year };
-  const close = r.sort((a, b) => b.votes - a.votes)[0];
+  // A slightly different name ("Life of Brian" for "Monty Python's Life of
+  // Brian") only counts when one name contains the other. Anything else is
+  // left out rather than risk showing a different film.
+  const near = (x) => { const a = norm(x.title), b = norm(title); return a.length > 3 && (a.includes(b) || b.includes(a)); };
+  const close = all.filter((x) => near(x) && off(x) <= 1).sort(byVotes)[0];
   if (close) return { how: 'close', it: close };
-  const other = all.filter(same).sort((a, b) => b.votes - a.votes)[0];
+  const other = all.filter(same).sort(byVotes)[0];
   return { how: 'none', it: null, hint: other ? `${other.title} (${other.year})` : '' };
 }
 
