@@ -437,6 +437,40 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   const secret = await a.page.evaluate(async () => (await import('/js/bingo.js')).isSecret());
   t = await text(a.page);
   assert(secret && /only sees that you're playing/.test(t), 'secret choice saved');
+  // Spot squares: some on every card, matched to what each person watches, ticked by hand.
+  const sp = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js');
+    const show = (id, lang, genres) => ({ id, kind: 'tv', title: `S${id}`, originalLanguage: lang, genres, seasons: [{ n: 1, runtime: 60 }] });
+    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2029-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
+    const him = { movies: { 'tv:1': show(1, 'ko', ['Drama']) }, library: {}, watches: eps('tv:1', 12) };
+    const her = { movies: { 'tv:2': show(2, 'en', ['Reality']) }, library: {}, watches: eps('tv:2', 12) };
+    const spots = (st, p) => b.card(p, { self: st, duo: true }).squares.filter((x) => x.kind === 'spot');
+    const hs = spots(him, '2030-01'), rs = spots(her, '2030-01');
+    const places = [...b.SQUARES, ...b.TOGETHER].filter((x) => /cinema|friend's place/i.test(x.text)).length;
+    return { n: hs.length, year: spots(him, '2030').length, k: hs.filter((x) => x.id.startsWith('k:')).length, r: rs.filter((x) => x.id.startsWith('r:')).length, herK: rs.some((x) => x.id.startsWith('k:')), places };
+  });
+  assert(sp.n === 4 && sp.year === 6 && sp.k === 2 && sp.r === 2 && !sp.herK && sp.places === 0, JSON.stringify(sp));
+  // The card is saved the first time it's shown, so refreshed title details can't reshuffle it.
+  const frozen = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js'); const db = await import('/js/db.js');
+    const ym = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+    const saved = db.getCouple('bingo')[`card:${ym}`];
+    const shown = b.cardFor(ym, db.getState(), true).squares.map((x) => x.id).join();
+    db.saveMovie({ ...db.getMovie('1'), genres: ['Western'], cast: [] });
+    return { saved: !!saved?.squares?.length, same: shown === b.cardFor(ym, db.getState(), true).squares.map((x) => x.id).join(), match: shown === saved.squares.map((x) => x.id).join() };
+  });
+  assert(frozen.saved && frozen.same && frozen.match, JSON.stringify(frozen));
+  const before = Number((await text(a.page)).match(/(\d+) of 16/)[1]);
+  const spotSq = await a.page.$('.bsq:has(.bkind[title^="Spot"])');
+  await spotSq.click();
+  await a.page.click('#spot');
+  await a.page.waitForTimeout(300);
+  t = await text(a.page);
+  const after = Number(t.match(/(\d+) of 16/)[1]);
+  assert(after === before + 1, `hand tick counts: ${before} -> ${after}`);
+  await a.page.click('#unspot'); // the square is still open
+  await a.page.waitForTimeout(300);
+  assert(Number((await text(a.page)).match(/(\d+) of 16/)[1]) === before, 'undo removes the hand tick');
   noErrors(a.errors, 'bingo');
   await a.close();
 });
