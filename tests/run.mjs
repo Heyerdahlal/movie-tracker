@@ -410,13 +410,15 @@ await test('bingo: a personal card each, together squares, and a race to fill it
     const e = { w: { movieId: '9', date: '2030-01-05', rating: 4, with: ['Anne'] }, m: { id: 9 }, rewatch: false };
     const other = { library: { 9: { rating: 4, watchlist: true } }, watches: [] };
     const tog = ['t:with', 't:fav', 't:list', 't:first'].map((id) => T[id].test(e, { buddy: 'Anne', other }));
+    const epTogether = T['t:eps'].test({ w: { movieId: 'tv:3', with: ['Anne'] }, m: {} }, { buddy: 'Anne' }) && !T['t:eps'].test({ w: { movieId: 'tv:3', with: [] }, m: {} }, { buddy: 'Anne' });
+    const outings = b.TOGETHER.filter((x) => /cinema/i.test(x.text)).length;
     const seenAlready = T['t:first'].test(e, { buddy: 'Anne', other: { library: { 9: { seen: true } } } });
     const crd = { squares: [{ id: 'a' }, { id: 'b' }, { id: 'free', free: true }] };
     return {
       stable: ids(mine) === ids(again), differ: ids(mine) !== ids(hers), n: mine.squares.length, year: b.card('2030', { self: db.getState(), duo: true }).squares.length,
       together: mine.squares.filter((x) => x.kind === 'together').length, solo: b.card(ym, { self: db.getState(), duo: false }).squares.filter((x) => x.kind === 'together').length,
       kdrama: hc.some((x) => x.kind === 'mine' && x.text === 'A K-drama episode'), reality: sc.some((x) => x.kind === 'mine' && x.text === 'Some reality TV'), herKdrama: sc.some((x) => x.kind === 'mine' && /K-drama/.test(x.text)),
-      tog, seenAlready, scoreSquares: [...b.SQUARES, ...b.TOGETHER].filter((x) => /rate something|same score|\/10 or lower/i.test(x.text)).map((x) => x.text),
+      tog, seenAlready, epTogether, outings, scoreSquares: [...b.SQUARES, ...b.TOGETHER].filter((x) => /rate something|same score|\/10 or lower/i.test(x.text)).map((x) => x.text),
       filled: b.filledOn(crd, { a: { w: { date: '2030-01-03' } }, b: { w: { date: '2030-01-09' } } }), notYet: b.filledOn(crd, { a: { w: { date: '2030-01-03' } } }),
       win: [b.winner('2030-01-09', '2030-01-12'), b.winner('', '2030-01-12'), b.winner('2030-01-09', '2030-01-09'), b.winner('', '')],
     };
@@ -424,6 +426,7 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   assert(r.stable && r.differ && r.n === 16 && r.year === 25 && r.together === 3 && r.solo === 0, JSON.stringify(r));
   assert(r.kdrama && r.reality && !r.herKdrama, `habit squares: ${JSON.stringify(r)}`);
   assert(!r.scoreSquares.length, `no square may ask for a particular score: ${r.scoreSquares}`);
+  assert(r.epTogether && r.outings === 0, `together squares must work at home: ${JSON.stringify(r)}`);
   assert(r.tog.every(Boolean) && !r.seenAlready, `together squares: ${JSON.stringify(r.tog)}`);
   assert(r.filled === '2030-01-09' && r.notYet === '' && r.win.join() === 'me,them,tie,', JSON.stringify(r));
   await go(a.page, '#/bingo');
@@ -434,6 +437,40 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   const secret = await a.page.evaluate(async () => (await import('/js/bingo.js')).isSecret());
   t = await text(a.page);
   assert(secret && /only sees that you're playing/.test(t), 'secret choice saved');
+  // Spot squares: some on every card, matched to what each person watches, ticked by hand.
+  const sp = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js');
+    const show = (id, lang, genres) => ({ id, kind: 'tv', title: `S${id}`, originalLanguage: lang, genres, seasons: [{ n: 1, runtime: 60 }] });
+    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2029-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
+    const him = { movies: { 'tv:1': show(1, 'ko', ['Drama']) }, library: {}, watches: eps('tv:1', 12) };
+    const her = { movies: { 'tv:2': show(2, 'en', ['Reality']) }, library: {}, watches: eps('tv:2', 12) };
+    const spots = (st, p) => b.card(p, { self: st, duo: true }).squares.filter((x) => x.kind === 'spot');
+    const hs = spots(him, '2030-01'), rs = spots(her, '2030-01');
+    const places = [...b.SQUARES, ...b.TOGETHER].filter((x) => /cinema|friend's place/i.test(x.text)).length;
+    return { n: hs.length, year: spots(him, '2030').length, k: hs.filter((x) => x.id.startsWith('k:')).length, r: rs.filter((x) => x.id.startsWith('r:')).length, herK: rs.some((x) => x.id.startsWith('k:')), places };
+  });
+  assert(sp.n === 4 && sp.year === 6 && sp.k === 2 && sp.r === 2 && !sp.herK && sp.places === 0, JSON.stringify(sp));
+  // The card is saved the first time it's shown, so refreshed title details can't reshuffle it.
+  const frozen = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js'); const db = await import('/js/db.js');
+    const ym = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+    const saved = db.getCouple('bingo')[`card:${ym}`];
+    const shown = b.cardFor(ym, db.getState(), true).squares.map((x) => x.id).join();
+    db.saveMovie({ ...db.getMovie('1'), genres: ['Western'], cast: [] });
+    return { saved: !!saved?.squares?.length, same: shown === b.cardFor(ym, db.getState(), true).squares.map((x) => x.id).join(), match: shown === saved.squares.map((x) => x.id).join() };
+  });
+  assert(frozen.saved && frozen.same && frozen.match, JSON.stringify(frozen));
+  const before = Number((await text(a.page)).match(/(\d+) of 16/)[1]);
+  const spotSq = await a.page.$('.bsq:has(.bkind[title^="Spot"])');
+  await spotSq.click();
+  await a.page.click('#spot');
+  await a.page.waitForTimeout(300);
+  t = await text(a.page);
+  const after = Number(t.match(/(\d+) of 16/)[1]);
+  assert(after === before + 1, `hand tick counts: ${before} -> ${after}`);
+  await a.page.click('#unspot'); // the square is still open
+  await a.page.waitForTimeout(300);
+  assert(Number((await text(a.page)).match(/(\d+) of 16/)[1]) === before, 'undo removes the hand tick');
   noErrors(a.errors, 'bingo');
   await a.close();
 });

@@ -1050,3 +1050,6 @@ body.festive::before {
 .bsq.on .bkind { color: var(--accent); }
 .bingo-race .bingo-verdict { font-size: 1.15rem; font-weight: 700; margin: 0 0 6px; }
 .bingo-race .bingo { margin-top: 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.spot-form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.spot-form select { max-width: 60vw; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px; font: inherit; }

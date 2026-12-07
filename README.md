@@ -135,7 +135,7 @@ with your key, reporting any that match a different film or none.
 
 - **Wrapped** opens on 26 December (`isOpen()` in `js/wrapped.js`) and stays on Home through January.
 - **Year heatmap** (Stats, `js/heatmap.js`): each day of the year coloured by time watched; tap a day.
-- **Movie bingo** (`#/bingo`, `js/bingo.js`): a 4 x 4 card a month and 5 x 5 a year, different for each partner: squares from your own habits (★, from the year before), squares that need your partner (♥) and general ones. Fill the card first to win; progress can be kept secret. Squares tick themselves from the diary.
+- **Movie bingo** (`#/bingo`, `js/bingo.js`): a 4 x 4 card a month and 5 x 5 a year, different for each partner: squares from your own habits (★, from the year before), squares that need your partner (♥, all doable at home), 👀 things to spot on screen that you tick by hand, and general ones. No square needs going out or a particular rating. A card is saved the first time it is shown, so it stays put for the month. Fill the card first to win; progress can be kept secret. Squares tick themselves from the diary.
 - **You vs the crowd** (`#/crowd`): your ratings next to the TMDB score saved with each title.
 - **Episode ratings** (`#/eps/<id>`, button on a show): every episode coloured by its TMDB score, seen ones marked.
 - **Most watched people** (`#/people`) and a toast at 10, 25, 50... titles with the same actor or director.
