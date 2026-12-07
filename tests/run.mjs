@@ -409,7 +409,11 @@ await test('bingo: a personal card each, together squares, and a race to fill it
     const T = Object.fromEntries(b.TOGETHER.map((t) => [t.id, t]));
     const e = { w: { movieId: '9', date: '2030-01-05', rating: 4, with: ['Anne'] }, m: { id: 9 }, rewatch: false };
     const other = { library: { 9: { rating: 4, watchlist: true } }, watches: [] };
-    const tog = ['t:with', 't:fav', 't:list', 't:first'].map((id) => T[id].test(e, { buddy: 'Anne', other }));
+    const tog = ['t:with', 't:first'].map((id) => T[id].test(e, { buddy: 'Anne', other }));
+    tog.push(T['t:comedy'].test({ ...e, m: { id: 9, genres: ['Comedy'] } }, { buddy: 'Anne' }), T['t:two'].test({ w: { movieId: 'tv:3', eps: '1-2', with: ['Anne'] }, m: {} }, { buddy: 'Anne' }));
+    // A card saved with a square that was taken out gets its replacement, not a dead square.
+    const old = b.cardFor('2030-02', { couple: { bingo: { 'card:2030-02': { size: 4, squares: [{ id: 't:list', text: 'old' }, { id: 't:fav', text: 'old' }] } } } }, true).squares.map((x) => x.id).join();
+    tog.push(old === 't:two,t:comedy');
     const epTogether = T['t:eps'].test({ w: { movieId: 'tv:3', with: ['Anne'] }, m: {} }, { buddy: 'Anne' }) && !T['t:eps'].test({ w: { movieId: 'tv:3', with: [] }, m: {} }, { buddy: 'Anne' });
     const outings = b.TOGETHER.filter((x) => /cinema/i.test(x.text)).length;
     const seenAlready = T['t:first'].test(e, { buddy: 'Anne', other: { library: { 9: { seen: true } } } });
@@ -461,8 +465,7 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   });
   assert(frozen.saved && frozen.same && frozen.match, JSON.stringify(frozen));
   const before = Number((await text(a.page)).match(/(\d+) of 16/)[1]);
-  const spotSq = await a.page.$('.bsq:has(.bkind[title^="Spot"])');
-  await spotSq.click();
+  await a.page.click('.bsq:has(.bkind[title^="Spot"])');
   await a.page.click('#spot');
   await a.page.waitForTimeout(300);
   t = await text(a.page);
