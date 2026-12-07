@@ -74,7 +74,6 @@ function seeded(str) {
 const shuffleWith = (rnd) => (a) => { const x = [...a]; for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } return x; };
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const withBuddy = (e, c) => !!c.buddy && (e.w.with || []).some((n) => same(n, c.buddy));
-const theirEntry = (c, key) => c.other?.library?.[key] || {};
 // Had the other person seen this before the given day?
 const seenBy = (st, key, day) => !!st && (!!st.library?.[key]?.seen || (st.watches || []).some((w) => w.movieId === key && w.date && w.date < day));
 
@@ -82,8 +81,10 @@ const seenBy = (st, key, day) => !!st && (!!st.library?.[key]?.seen || (st.watch
 export const TOGETHER = [
   { id: 't:with', text: 'Watch something with {buddy}', test: withBuddy },
   { id: 't:eps', text: 'Watch a show episode with {buddy}', test: (e, c) => !film(e) && withBuddy(e, c) },
-  { id: 't:fav', text: 'A film {buddy} rated 8/10 or more', test: (e, c) => film(e) && (theirEntry(c, e.w.movieId).rating || 0) >= 4 },
-  { id: 't:list', text: "Something from {buddy}'s watchlist", test: (e, c) => !!theirEntry(c, e.w.movieId).watchlist },
+  // No square may depend on the other person having done something first
+  // (rated films, filled a watchlist): only on watching together.
+  { id: 't:comedy', text: 'A comedy with {buddy}', test: (e, c) => genre('Comedy')(e) && withBuddy(e, c) },
+  { id: 't:two', text: 'Two episodes in a row with {buddy}', test: (e, c) => !film(e) && db.rangeSize(e.w.eps) >= 2 && withBuddy(e, c) },
   { id: 't:first', text: 'A film new to you both, together', test: (e, c) => film(e) && !e.rewatch && withBuddy(e, c) && !seenBy(c.other, e.w.movieId, e.w.date) },
 ];
 
@@ -132,14 +133,14 @@ export function habits(state, period) {
 export const SPOTS = [
   { id: 's:dies', text: 'Someone dies', for: 'any' },
   { id: 's:miss', text: 'A crowd of bad guys shoots and misses the hero', for: 'any' },
-  { id: 's:makeover', text: 'A makeover changes everything', for: 'any' },
+  { id: 's:makeover', text: 'A makeover changes how everyone sees them', for: 'any' },
   { id: 's:shake', text: 'Someone drinks a milkshake', for: 'any' },
   { id: 's:untouched', text: 'Food is ordered and never eaten', for: 'any' },
-  { id: 's:explosion', text: 'Walking away from an explosion', for: 'any' },
+  { id: 's:explosion', text: 'Someone walks away from an explosion', for: 'any' },
   { id: 's:montage', text: 'A training montage', for: 'any' },
   { id: 's:chase', text: 'A car chase', for: 'any' },
   { id: 's:title', text: 'Someone says the title', for: 'any' },
-  { id: 's:dream', text: 'It was only a dream', for: 'any' },
+  { id: 's:dream', text: 'A scene turns out to be a dream', for: 'any' },
   { id: 's:gasp', text: 'Someone wakes up with a gasp', for: 'any' },
   { id: 's:monologue', text: 'The villain explains the plan', for: 'any' },
   { id: 's:betrayal', text: 'A friend turns traitor', for: 'any' },
@@ -148,36 +149,36 @@ export const SPOTS = [
   { id: 's:fakedeath', text: 'Someone fakes their death', for: 'any' },
   { id: 's:sacrifice', text: 'A heroic sacrifice', for: 'any' },
   { id: 's:hacker', text: 'Hacking by typing really fast', for: 'any' },
-  { id: 's:countdown', text: 'A timer stops at the last second', for: 'any' },
+  { id: 's:countdown', text: 'A bomb timer stops at the last second', for: 'any' },
   { id: 's:split', text: '"Let\'s split up"', for: 'any' },
   { id: 's:nosignal', text: 'No signal on the phone', for: 'any' },
   { id: 's:wedding', text: 'A wedding goes wrong', for: 'any' },
   { id: 's:twins', text: 'Twins or a look-alike', for: 'any' },
-  { id: 's:fourth', text: 'Someone talks to the camera', for: 'any' },
+  { id: 's:fourth', text: 'A character talks straight to the audience', for: 'any' },
   { id: 's:credits', text: 'A scene after the credits', for: 'any' },
   { id: 's:animal', text: 'An animal steals the scene', for: 'any' },
   { id: 's:mirror', text: 'A scary face in the mirror', for: 'any' },
   { id: 's:slowmo', text: 'A dramatic slow-motion moment', for: 'any' },
   { id: 'k:wrist', text: 'A wrist grab', for: 'kdrama' },
   { id: 'k:piggy', text: 'A piggyback ride', for: 'kdrama' },
-  { id: 'k:fall', text: 'A trip and fall into their arms', for: 'kdrama' },
+  { id: 'k:fall', text: 'Someone trips and falls into another\'s arms', for: 'kdrama' },
   { id: 'k:truck', text: 'A truck nearly hits someone', for: 'kdrama' },
-  { id: 'k:mother', text: 'A rich parent offers money to go away', for: 'kdrama' },
+  { id: 'k:mother', text: 'A rich parent pays someone to leave their child', for: 'kdrama' },
   { id: 'k:amnesia', text: 'Memory loss', for: 'kdrama' },
-  { id: 'k:soju', text: 'A drunk soju night', for: 'kdrama' },
-  { id: 'k:childhood', text: 'They met as children all along', for: 'kdrama' },
-  { id: 'a:power', text: 'A power-up transformation', for: 'anime' },
+  { id: 'k:soju', text: 'Someone gets drunk on soju', for: 'kdrama' },
+  { id: 'k:childhood', text: 'The couple turns out to have met as children', for: 'kdrama' },
+  { id: 'a:power', text: 'A hero powers up or transforms', for: 'anime' },
   { id: 'a:attack', text: 'Someone shouts the name of their attack', for: 'anime' },
   { id: 'a:beach', text: 'A beach or hot spring episode', for: 'anime' },
   { id: 'a:tournament', text: 'A tournament starts', for: 'anime' },
   { id: 'a:recap', text: 'A recap of earlier episodes', for: 'anime' },
-  { id: 'a:bread', text: 'Running late with toast in the mouth', for: 'anime' },
+  { id: 'a:bread', text: 'Running late with toast in their mouth', for: 'anime' },
   { id: 'r:friends', text: '"I\'m not here to make friends"', for: 'reality' },
-  { id: 'r:cry', text: 'Tears in a to-camera interview', for: 'reality' },
+  { id: 'r:cry', text: 'Someone cries while talking to the camera', for: 'reality' },
   { id: 'r:storm', text: 'Someone storms off', for: 'reality' },
-  { id: 'r:twist', text: 'A twist is announced', for: 'reality' },
+  { id: 'r:twist', text: 'The host announces a surprise twist', for: 'reality' },
   { id: 'r:dinner', text: 'A fight at the dinner table', for: 'reality' },
-  { id: 'r:out', text: 'A shock exit', for: 'reality' },
+  { id: 'r:out', text: 'Someone leaves the show unexpectedly', for: 'reality' },
 ];
 
 // Kinds of viewing found in someone's habits, for the matching spot squares.
@@ -235,12 +236,15 @@ function habitTest(id) {
   }
 }
 const KNOWN = new Map([...SQUARES.map((x) => [x.id, { ...x, kind: 'any' }]), ...TOGETHER.map((x) => [x.id, { ...x, kind: 'together' }]), ...SPOTS.map((x) => [x.id, { ...x, kind: 'spot', hand: true }])]);
+// Squares that were taken out, and what takes their place on cards saved before.
+const REPLACED = { 't:fav': 't:comedy', 't:list': 't:two' };
+
 function rebuild(saved) {
   return {
     size: saved.size,
     squares: saved.squares.map((q) => (q.id === 'free' ? { id: 'free', text: 'Free square', free: true, kind: 'any' }
       : q.id.startsWith('p:') ? { id: q.id, text: q.text, test: habitTest(q.id), kind: 'mine' }
-        : KNOWN.get(q.id) || { id: q.id, text: q.text, kind: 'any', test: () => false })),
+        : KNOWN.get(q.id) || KNOWN.get(REPLACED[q.id]) || { id: q.id, text: q.text, kind: 'any', test: () => false })),
   };
 }
 
