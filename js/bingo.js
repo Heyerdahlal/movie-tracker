@@ -79,7 +79,9 @@ const seenBy = (st, key, day) => !!st && (!!st.library?.[key]?.seen || (st.watch
 // Squares that need the partner. {buddy} is their name.
 export const TOGETHER = [
   { id: 't:with', text: 'Watch something with {buddy}', test: withBuddy },
-  { id: 't:cinema', text: 'A cinema trip with {buddy}', test: (e, c) => e.w.where === 'cinema' && withBuddy(e, c) },
+  // Was a cinema trip together: too hard with shift work that rarely lines up.
+  // Kept in the same slot so existing cards only change this one square.
+  { id: 't:eps', text: 'Watch a show episode with {buddy}', test: (e, c) => !film(e) && withBuddy(e, c) },
   { id: 't:fav', text: 'A film {buddy} rated 8/10 or more', test: (e, c) => film(e) && (theirEntry(c, e.w.movieId).rating || 0) >= 4 },
   { id: 't:list', text: "Something from {buddy}'s watchlist", test: (e, c) => !!theirEntry(c, e.w.movieId).watchlist },
   { id: 't:first', text: 'A film new to you both, together', test: (e, c) => film(e) && !e.rewatch && withBuddy(e, c) && !seenBy(c.other, e.w.movieId, e.w.date) },
