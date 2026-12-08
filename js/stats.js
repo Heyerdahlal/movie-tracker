@@ -250,6 +250,8 @@ export function compute(period = 'all', today = new Date()) {
     mostRewatched,
     mostEpisodes,
     topRated,
+    // Every title with its totals, for pages that weigh titles themselves.
+    titles: list,
     first: datedSorted[0] || null,
     last: datedSorted[datedSorted.length - 1] || null,
   };

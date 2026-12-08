@@ -103,7 +103,7 @@ await test('every page opens without errors', async () => {
     '#/stats', `#/stats?p=${YEAR}`, `#/review/${YEAR}`, '#/recap', '#/badges', '#/settings', '#/movie/1', '#/show/10', '#/browse', '#/foryou', '#/recs',
     '#/calendar', '#/tonight', '#/rewatch', '#/rank', '#/order', '#/together', '#/history', '#/check', `#/wrapped/${YEAR}`, `#/wrapped/${YEAR}?who=partner`, '#/map', '#/map?y=all',
     '#/bingo', `#/bingo?p=${YEAR}`, '#/crowd', '#/eps/10', '#/people', '#/people?r=directing', '#/quiz',
-    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/advent', '#/fun', '#/layout'];
+    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/personality?p=year', '#/personality?p=month', '#/advent', '#/fun', '#/layout'];
   for (const r of routes) {
     await go(a.page, r);
     await a.page.waitForTimeout(150);
@@ -604,11 +604,38 @@ await test('watcher personality: a name, sliders, and both cards side by side', 
     return [p.archetype(base), p.archetype({ ...base, series: { v: 0.8 }, world: { v: 0.7 } }), p.archetype({ ...base, series: { v: 0.5 }, era: { v: 0.7 } })];
   });
   assert(r.join('|') === 'The Curious Film Buff|The Globetrotting Binger|The Old-School All-Rounder', r.join('|'));
+  // One very long show must not outweigh a shelf of films.
+  const w = await a.page.evaluate(async () => {
+    const p = await import('/js/personality.js');
+    const film = (i) => ({ key: String(i), kind: 'movie', minutes: 110, eps: 0, snap: { title: `F${i}`, year: '2010', originalLanguage: 'en', genres: ['Comedy'] } });
+    const poke = { key: 'tv:1', kind: 'tv', minutes: 1000 * 22, eps: 1000, snap: { title: 'Pocket Show', year: '1997', originalLanguage: 'ja', genres: ['Animation', 'Family'] } };
+    const kd = { key: 'tv:2', kind: 'tv', minutes: 16 * 65, eps: 16, snap: { title: 'K', year: '2020', originalLanguage: 'ko', genres: ['Drama'] } };
+    const films = Array.from({ length: 40 }, (_, i) => film(i));
+    const prof = p.profile({ titles: [...films, poke, kd] });
+    const tr = p.traits({ totals: { avgRating: 7, rewatches: 0, newMovies: 40 }, byWeekday: Array.from({ length: 7 }, () => ({ entries: 0 })) }, prof, { started: 2, done: 1 });
+    return { poke: p.weight(poke), kd: p.weight(kd), film: p.weight(film(0)), series: tr.series.v, finishNone: tr.finish.none, name: p.archetype(tr, prof.taste), sum: p.summary(tr, prof) };
+  });
+  assert(w.film === 1 && w.poke > 13 && w.poke < 14 && Math.round(w.kd) === 3 && w.series < 0.35 && w.finishNone, JSON.stringify(w));
+  assert(/Film Buff$/.test(w.name) && /^Mostly films/.test(w.sum), JSON.stringify(w));
+  // Sub-genres from keywords and language count, and one that stands out goes in the name.
+  const k = await a.page.evaluate(async () => {
+    const p = await import('/js/personality.js');
+    const film = (i, extra = {}) => ({ key: String(i), kind: 'movie', minutes: 100, eps: 0, snap: { title: `F${i}`, year: '2015', originalLanguage: 'en', genres: ['Drama'], kw: [], ...extra } });
+    const titles = [...Array.from({ length: 12 }, (_, i) => film(i)), ...Array.from({ length: 4 }, (_, i) => film(100 + i, { genres: ['Science Fiction'], kw: ['time travel'] }))];
+    const prof = p.profile({ titles });
+    const kd = [...p.kindsOf({ kind: 'tv', snap: { genres: ['Drama'], originalLanguage: 'ko' } })];
+    return { taste: prof.taste?.word, stand: prof.standouts.map((x) => x.label), kd };
+  });
+  assert(k.taste === 'Time-Travel' && k.stand.includes('Time travel') && k.kd.includes('kdrama'), JSON.stringify(k));
   await a.page.waitForTimeout(800);
   await go(a.page, '#/personality');
   const n = await a.page.$$eval('.persona', (els) => els.length);
   const t = await text(a.page);
-  assert(n === 2 && /Anne/.test(t) && /Share both cards/.test(t), `${n} ${t.slice(0, 300)}`);
+  assert(n === 2 && /Anne/.test(t) && /Share both cards/.test(t) && /How this is worked out/.test(t) && /Feel-good/.test(t), `${n} ${t.slice(0, 300)}`);
+  await a.page.click('[data-p="year"]');
+  const ty = await text(a.page);
+  assert(/This year, from diary entries with a date/.test(ty) && /#\/personality\?p=year/.test(await a.page.evaluate(() => location.hash)), ty.slice(0, 300));
+  await a.page.click('[data-p="month"]');
   noErrors(a.errors, 'personality');
   await a.close();
 });
