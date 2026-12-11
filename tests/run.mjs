@@ -243,6 +243,55 @@ await test('recommendations lean less on old films, and ✕ swaps one out', asyn
   await a.close();
 });
 
+await test('recommendations: a title put on the watchlist leaves, and refresh brings new ones', async () => {
+  const a = await open();
+  await go(a.page, '#/recs');
+  await a.page.waitForFunction(() => !/Looking at your favourites/.test(document.body.textContent) && document.querySelectorAll('.pick-cell').length > 10, null, { timeout: 10000 });
+  const keys = () => a.page.$$eval('.pick-cell', (els) => els.map((e) => e.dataset.key));
+  const first = await keys();
+  const target = first[0];
+  await a.page.click(`.pick-cell[data-key="${target}"] [data-wl]`);
+  await a.page.waitForTimeout(300);
+  const afterWl = await keys();
+  assert(!afterWl.includes(target), 'the watchlisted title should leave the list straight away');
+  const onWl = await a.page.evaluate(async (k) => { const db = await import('/js/db.js'); return !!db.getEntry(k)?.watchlist; }, target);
+  assert(onWl, 'it should be on the watchlist');
+  // Mark one Seen: it stays on screen (easy to undo) until the next batch.
+  const seenKey = afterWl[0];
+  await a.page.click(`.pick-cell[data-key="${seenKey}"] [data-seen]`);
+  await a.page.waitForTimeout(300);
+  assert((await keys()).includes(seenKey), 'a title just marked Seen should stay until the next batch');
+  // Later visits leave it out too.
+  await go(a.page, '#/');
+  await go(a.page, '#/recs');
+  assert(!(await keys()).includes(target), 'the watchlisted title should stay out on a later visit');
+  // Refresh: a different batch.
+  const batch1 = await keys();
+  assert(await a.page.$('[data-more]'), 'there should be a refresh button');
+  await a.page.click('[data-more]');
+  await a.page.waitForTimeout(300);
+  const batch2 = await keys();
+  assert(batch2.length && batch2.every((k) => !batch1.includes(k)), `the new batch should all be different: ${batch2.filter((k) => batch1.includes(k))}`);
+  assert(!batch2.includes(target), 'watchlisted title should not come back in a new batch');
+  // Into a title and back keeps the batch.
+  await go(a.page, '#/movie/1');
+  await a.page.goBack();
+  await a.page.waitForTimeout(300);
+  assert((await keys()).join() === batch2.join(), 'going back should keep the same batch');
+  // Keep going until it starts over.
+  for (let i = 0; i < 10 && (await a.page.$eval('[data-more]', (b) => b.textContent).catch(() => '')).includes('others'); i++) {
+    await a.page.click('[data-more]');
+    await a.page.waitForTimeout(200);
+  }
+  const label = await a.page.$eval('[data-more]', (b) => b.textContent).catch(() => '');
+  assert(label.includes('Start over'), `after the last batch the button should say Start over, got "${label}"`);
+  await a.page.click('[data-more]');
+  await a.page.waitForTimeout(300);
+  assert((await keys())[0] === batch1[0], 'starting over should bring back the top picks');
+  noErrors(a.errors, 'recs refresh');
+  await a.close();
+});
+
 await test('On this day shows last year\'s watch, and the partner\'s', async () => {
   const a = await open({ partner: true });
   await a.page.waitForTimeout(800);

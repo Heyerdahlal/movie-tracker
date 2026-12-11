@@ -73,7 +73,10 @@ export function tmdbAnswer(url) {
     // Like TMDB: 20 results, the old ones first.
     const old = Array.from({ length: 14 }, (_, i) => tmdbItem(2000 + i, `Classic ${i}`, 1950 + i, { vote_count: 3000 }));
     const fresh = Array.from({ length: 6 }, (_, i) => tmdbItem(3000 + i, `New ${i}`, 2012 + i, { vote_count: 3000 }));
-    return { results: [...old, ...fresh], total_pages: 1 };
+    // Plus a few only this favourite leads to, so there's more than one batch.
+    const seed = Number(p.split('/')[2]);
+    const own = Array.from({ length: 6 }, (_, i) => tmdbItem(60000 + seed * 10 + i, `Pick ${seed}-${i}`, 2015, { vote_count: 3000 }));
+    return { results: [...old, ...fresh, ...own], total_pages: 1 };
   }
   const known = sampleLog().movies;
   if (/^\/movie\/\d+$/.test(p)) {

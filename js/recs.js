@@ -120,7 +120,9 @@ export function seeds() {
 
 let recMemo = null; // { sig, loaded: Map(seedKey -> items) }
 
-function rank(seedList, loaded, era = 'any') {
+// keep: titles on screen right now. One you've just marked Seen stays put (so a
+// mistap is easy to undo); one you put on your watchlist goes straight away.
+function rank(seedList, loaded, era = 'any', keep = new Set()) {
   const byKey = new Map();
   for (const sd of seedList) {
     const list = loaded.get(sd.key);
@@ -135,7 +137,7 @@ function rank(seedList, loaded, era = 'any') {
     });
   }
   return [...byKey.entries()]
-    .filter(([key, r]) => !hasSeen(key) && !db.getEntry(key)?.watchlist && !db.isHidden(key) && r.it.votes >= 20 && ERAS[era].test(r.it))
+    .filter(([key, r]) => (keep.has(key) || !hasSeen(key)) && !db.getEntry(key)?.watchlist && !db.isHidden(key) && r.it.votes >= 20 && ERAS[era].test(r.it))
     .map(([, r]) => ({ ...r, points: r.points * (1 + Math.min(r.it.voteAvg || 0, 9) / 20) * (ERAS[era].weight ? eraWeight(r.it.year) : 1) }))
     .sort((a, b) => b.points - a.points);
 }
@@ -155,25 +157,35 @@ const whyLine = (from) => {
   return `Because you loved ${names.join(' and ')}${more}`;
 };
 
+// How many suggestions one batch shows. "Show me others" moves on to the next batch.
+const BATCH = 60;
+
 export function recsView(view, _, params) {
   let filter = FILTERS[params?.get('f')] ? params.get('f') : 'all';
   let era = ERAS[params?.get('e')] ? params.get('e') : 'any';
   const url = () => { const q = new URLSearchParams(); if (filter !== 'all') q.set('f', filter); if (era !== 'any') q.set('e', era); return `#/recs${q.toString() ? `?${q}` : ''}`; };
   const seedList = seeds();
   const sig = seedList.map((s) => s.key).join(',');
-  if (!recMemo || recMemo.sig !== sig) recMemo = { sig, loaded: new Map(), failed: null };
-  const { loaded } = recMemo;
+  // passed: suggestions from earlier batches, skipped until you've been through them all.
+  // Kept until the app is reloaded, so going into a title and back keeps your batch.
+  if (!recMemo || recMemo.sig !== sig) recMemo = { sig, loaded: new Map(), failed: null, passed: new Set() };
+  const { loaded, passed } = recMemo;
   let items = [];
+  let pool = [];
 
   const render = () => {
-    const ranked = rank(seedList, loaded, era);
+    const ranked = rank(seedList, loaded, era, new Set(items.map(keyOf)));
     const counts = Object.fromEntries(Object.entries(FILTERS).map(([k, f]) => [k, ranked.filter((r) => f.test(r.it)).length]));
-    const shown = ranked.filter((r) => FILTERS[filter].test(r.it)).slice(0, 60);
+    pool = ranked.filter((r) => FILTERS[filter].test(r.it));
+    const fresh = pool.filter((r) => !passed.has(keyOf(r.it)));
+    const shown = fresh.slice(0, BATCH);
+    const after = fresh.length - shown.length;
+    const batchNo = Math.floor((pool.length - fresh.length) / BATCH) + 1;
     items = shown.map((r) => r.it);
     const pending = seedList.length - loaded.size;
     app.innerHTML = `<h1>Recommended for you</h1>
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
-      <p class="muted small lead">Picked from what people who loved your favourites also loved. ${seedList.length ? `Based on your ${plural(seedList.length, 'top-rated title')}.` : ''} Anything you've seen or put on your watchlist is left out.</p>
+      <p class="muted small lead">Picked from what people who loved your favourites also loved. ${seedList.length ? `Based on your ${plural(seedList.length, 'top-rated title')}.` : ''} Anything you've seen or put on your watchlist is left out, and adding one to your watchlist takes it off this list.</p>
       ${!seedList.length ? `<section class="empty-hero"><p>Rate a few films or shows 8/10 or higher and recommendations show up here.</p></section>` : `
       <div class="filter-row wrap" role="group" aria-label="Show">
         ${Object.entries(FILTERS).map(([k, f]) => `<button type="button" class="chip ${k === filter ? 'sel' : ''}" data-f="${k}" ${counts[k] || k === filter ? '' : 'disabled'}>${f.label}${loaded.size ? ` ${counts[k]}` : ''}</button>`).join('')}
@@ -183,15 +195,28 @@ export function recsView(view, _, params) {
       </div>
       ${pending > 0 && !recMemo.failed ? `<p class="muted small">Looking at your favourites… ${loaded.size} of ${seedList.length}</p>` : ''}
       ${recMemo.failed ? errorText(recMemo.failed) : ''}
-      ${shown.length ? `<p class="muted small">Not feeling one? Press ✕ and another takes its place. It stays away for half a year.</p>${pickGrid(shown.map((r) => ({ it: r.it, why: whyLine(r.from) })), { dismiss: true })}` : loaded.size && !pending ? '<section class="empty-hero"><p>Nothing new here. Try another filter, or rate more favourites.</p></section>' : ''}
+      ${shown.length ? `<div class="recs-batch"><p class="muted small">${pool.length > BATCH ? `Batch ${batchNo} · ` : ''}${plural(shown.length, 'suggestion')}${after ? `, ${after} more after these` : ''}. Not feeling one? Press ✕ and another takes its place. It stays away for half a year.</p>${refreshBtn()}</div>
+      ${pickGrid(shown.map((r) => ({ it: r.it, why: whyLine(r.from) })), { dismiss: true })}
+      <p class="recs-more">${refreshBtn()}</p>` : loaded.size && !pending ? '<section class="empty-hero"><p>Nothing new here. Try another filter, or rate more favourites.</p></section>' : ''}
       ${seedList.length ? `<details class="small seeds"><summary>Your favourites these come from</summary><p>${seedList.map((s) => `<a href="${linkFor(s.key)}">${esc(s.title)}</a> ${s.score}`).join(' · ')}</p></details>` : ''}`}`;
+    app.querySelectorAll('[data-more]').forEach((b) => (b.onclick = () => {
+      items.forEach((it) => passed.add(keyOf(it)));
+      const restart = !pool.some((r) => !passed.has(keyOf(r.it)));
+      if (restart) pool.forEach((r) => passed.delete(keyOf(r.it)));
+      items = [];
+      render();
+      window.scrollTo(0, 0);
+      if (restart) toast("That's every suggestion. Back to the top picks.");
+    }));
     app.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => {
       filter = b.dataset.f;
+      items = [];
       history.replaceState(null, '', url());
       render();
     }));
     app.querySelectorAll('[data-e]').forEach((b) => (b.onclick = () => {
       era = b.dataset.e;
+      items = [];
       history.replaceState(null, '', url());
       render();
     }));
@@ -204,8 +229,19 @@ export function recsView(view, _, params) {
       render();
     }));
   };
+  // A new batch: what's on screen now is set aside and the next ones come up.
+  // Once you've been through them all it starts again from the top picks.
+  const refreshBtn = () => {
+    if (pool.length <= items.length) return '';
+    const onScreen = new Set(items.map(keyOf));
+    const others = pool.some((r) => !passed.has(keyOf(r.it)) && !onScreen.has(keyOf(r.it)));
+    return `<button type="button" class="chip refresh-chip" data-more>↻ ${others ? 'Show me others' : 'Start over'}</button>`;
+  };
+
   bindPickGrid(app, () => items, view);
-  view.refresh = () => { if (app.querySelector('.pick-grid')) paintPicks(app, items); else render(); };
+  // Any change (watchlist, Seen, sync) redraws, so a title you put on your
+  // watchlist leaves the list at once and the next one takes its place.
+  view.refresh = render;
   render();
   if (!tmdb.hasKey()) return;
   (async () => {
