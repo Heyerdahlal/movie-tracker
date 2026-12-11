@@ -793,7 +793,9 @@ await test('person pages include documentaries about the person, not talk shows 
       ],
       tvCast: [t(10, 'The Late Show', 'Self', [10767]), t(11, 'Gaga: Chromatica Diaries', 'Self', [99]), t(12, 'Pop Stars Uncovered', 'Self', [99])],
     };
-    p.movieCast.push(m(9, 'Lady Gaga: Brand New Concert Film', 'Self', [10402], 0, 4), m(13, 'Tiny Indie', 'Waitress', [18], 5, 4));
+    p.movieCast.push(m(9, 'Lady Gaga: Brand New Story', 'Self', [10402], 0, 4),
+      m(14, 'Lady Gaga: Live at Roseland Ballroom', 'Self', [10402, 99], 0), m(15, 'The Monster Ball Tour', 'Herself', [10402], 0),
+      m(16, 'Gaga: MTV Unplugged', 'Self', [10402], 0), m(17, 'Gaga in Concert', 'Self', [99], 0), m(13, 'Tiny Indie', 'Waitress', [18], 5, 4));
     const films = b.personList(p, 'acting', 'movie').all;
     return { major: b.major(films).map((x) => x.id).sort((x, y) => x - y), movie: films.map((x) => x.id).sort((x, y) => x - y).filter((x) => x < 9), tv: b.personList(p, 'acting', 'tv').all.map((x) => x.id) };
   });
