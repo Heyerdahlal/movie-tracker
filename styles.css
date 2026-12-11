@@ -633,6 +633,9 @@ img.studio-logo { background: #fff; padding: 2px 4px; }
 .couple-bars .bar i { background: var(--accent); }
 .couple-bars b { text-align: right; font-variant-numeric: tabular-nums; }
 .goal-line { display: grid; gap: 2px; margin: 8px 0; }
+.goal-next { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.goal-next h3 { margin: 0 0 4px; font-size: 1rem; }
+.goal-next p { margin: 2px 0 8px; }
 .goal-line .bar i { background: var(--accent); }
 
 /* ---- Back button (pages you click into) ---- */

@@ -464,6 +464,7 @@ await test('bingo: a personal card each, together squares, and a race to fill it
     return { saved: !!saved?.squares?.length, same: shown === b.cardFor(ym, db.getState(), true).squares.map((x) => x.id).join(), match: shown === saved.squares.map((x) => x.id).join() };
   });
   assert(frozen.saved && frozen.same && frozen.match, JSON.stringify(frozen));
+  await a.page.waitForTimeout(300); // let the page redraw after the changed title details above
   const before = Number((await text(a.page)).match(/(\d+) of 16/)[1]);
   await a.page.click('.bsq:has(.bkind[title^="Spot"])');
   await a.page.click('#spot');
@@ -722,6 +723,54 @@ await test('a long diary and library open a page at a time', async () => {
   });
   assert(m.minutes === 290 && m.titles === 2 && m.episodes === 3, JSON.stringify(m));
   noErrors(a.errors, 'paging');
+  await a.close();
+});
+
+await test('next year\'s goals can be set in December and take over on 1 January', async () => {
+  const NEXT = String(Number(YEAR) + 1);
+  // Before December there is no next-year part.
+  let a = await open({ now: new Date(Number(YEAR), 10, 20, 12) });
+  await go(a.page, '#/stats');
+  assert(!(await a.page.$(`[data-goal="${NEXT}"]`)), 'no next-year goal button in November');
+  await a.close();
+  // In December you can set it, and this year's goal is untouched.
+  a = await open({ now: new Date(Number(YEAR), 11, 11, 12) });
+  await go(a.page, '#/stats');
+  await a.page.click(`button[data-goal="${NEXT}"]`);
+  await a.page.fill('dialog input[name="films"]', '120');
+  await a.page.click('dialog button[type="submit"]');
+  await a.page.waitForTimeout(300);
+  const t = await text(a.page);
+  assert(new RegExp(`${YEAR} goals`).test(t) && /of 10 films/.test(t), `this year's goal still shows: ${t.slice(0, 300)}`);
+  assert(new RegExp(`${NEXT} goals`).test(t) && /120 films/.test(t), `next year's goal shows: ${t}`);
+  await waitCloud(a.gh, 'reel-log.json', (j) => j.goals?.[NEXT]?.films === 120 && j.goals?.[YEAR]?.films === 10);
+  noErrors(a.errors, 'next year goal');
+  await a.close();
+  // On 1 January it is simply this year's goal.
+  const log = sampleLog();
+  log.goals[NEXT] = { films: 120, episodes: 0, hours: 0, updatedAt: new Date().toISOString() };
+  a = await open({ log, now: new Date(Number(NEXT), 0, 5, 12) });
+  await go(a.page, '#/stats');
+  const u = await text(a.page);
+  assert(new RegExp(`${NEXT} goals`).test(u) && /of 120 films/.test(u), `new year goal is current: ${u.slice(0, 300)}`);
+  noErrors(a.errors, 'new year');
+  await a.close();
+});
+
+await test('a shared goal for next year can be set in December', async () => {
+  const NEXT = String(Number(YEAR) + 1);
+  const a = await open({ partner: true, now: new Date(Number(YEAR), 11, 11, 12) });
+  await a.page.waitForTimeout(800);
+  await go(a.page, '#/together/stats');
+  await a.page.click(`[data-cgoal="${NEXT}"]`);
+  await a.page.fill('dialog input[name="films"]', '40');
+  await a.page.click('dialog button[type="submit"]');
+  await a.page.waitForTimeout(300);
+  const t = await text(a.page);
+  assert(new RegExp(`${NEXT} goal together`).test(t) && /40 films/.test(t), `shared next-year goal shows: ${t.slice(0, 600)}`);
+  const g = await a.page.evaluate(async (y) => (await import('/js/couple.js')).sharedGoal(y), NEXT);
+  assert(g?.films === 40, JSON.stringify(g));
+  noErrors(a.errors, 'shared next year goal');
   await a.close();
 });
 

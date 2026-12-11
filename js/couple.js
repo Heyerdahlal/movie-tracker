@@ -628,7 +628,7 @@ function bars(entries, max = 8) {
 function goalBox(f) {
   const g = sharedGoal();
   const y = year();
-  if (!g) return `<section class="panel"><h2>${y} goal together</h2><p class="small">Set a goal for the two of you, like 50 films together this year. ${who()} sees it too.</p><div class="row"><button type="button" class="btn primary" id="cGoalSet">Set a goal</button></div></section>`;
+  if (!g) return `<section class="panel"><h2>${y} goal together</h2><p class="small">Set a goal for the two of you, like 50 films together this year. ${who()} sees it too.</p><div class="row"><button type="button" class="btn primary" id="cGoalSet">Set a goal</button></div>${nextGoalPart()}</section>`;
   const line = (label, have, want) => {
     if (!want) return '';
     const pct = Math.min(100, Math.round((100 * have) / want));
@@ -637,12 +637,27 @@ function goalBox(f) {
     return `<div class="goal-line"><span><b>${have}</b> / ${want} ${label}</span><span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${have >= want ? 'Goal reached!' : have >= pace ? `Ahead of pace (${pace} by today)` : `${pace - have} behind pace`}</span></div>`;
   };
   return `<section class="panel"><div class="section-head"><h2>${y} goal together</h2><button type="button" class="link small" id="cGoalSet">Change</button></div>
-    ${line('films together', f.filmsThisYear, g.films)}${line('episodes together', f.epsThisYear, g.episodes)}</section>`;
+    ${line('films together', f.filmsThisYear, g.films)}${line('episodes together', f.epsThisYear, g.episodes)}${nextGoalPart()}</section>`;
 }
 
-function openGoal() {
-  const g = sharedGoal() || {};
-  const y = year();
+// From 1 December the two of you can set next year's goal ahead of time.
+// It is stored under that year, so on 1 January it becomes the current goal.
+function nextYear() {
+  const d = new Date();
+  return d.getMonth() === 11 ? String(d.getFullYear() + 1) : null;
+}
+
+function nextGoalPart() {
+  const ny = nextYear();
+  if (!ny) return '';
+  const g = sharedGoal(ny);
+  const what = g ? [g.films ? `${g.films} films` : '', g.episodes ? `${g.episodes} episodes` : ''].filter(Boolean).join(' · ') : '';
+  return `<div class="goal-next"><div class="section-head"><h3>${ny} goal together</h3><button type="button" class="link small" data-cgoal="${ny}">${g ? 'Change' : 'Set it now'}</button></div>
+    <p class="muted small">${g ? `<b>${what}</b>. Counting starts on 1 January.` : `Get next year ready now. ${who()} sees it too.`}</p></div>`;
+}
+
+function openGoal(y = year()) {
+  const g = sharedGoal(y) || {};
   modal.innerHTML = `<form method="dialog" class="log-form"><header><h2>${y} goal together</h2><p class="muted">You and ${who()}</p></header>
     <label>Films together <input type="number" name="films" min="0" max="1000" inputmode="numeric" value="${g.films || ''}" placeholder="e.g. 50"></label>
     <label>Episodes together <input type="number" name="episodes" min="0" max="10000" inputmode="numeric" value="${g.episodes || ''}" placeholder="e.g. 200"></label>
@@ -688,7 +703,10 @@ function statsTab() {
     <section><h2>Couple badges <span class="count">${earned}/${badges.length}</span></h2>
       <p class="muted small">${TIERS.join(', ')}. The top tiers are meant to take years.</p>
       <ul class="badge-grid">${badges.map(badgeCard).join('')}</ul></section>`;
-  return { html, bind: (root) => root.querySelector('#cGoalSet')?.addEventListener('click', openGoal) };
+  return { html, bind: (root) => {
+    root.querySelector('#cGoalSet')?.addEventListener('click', () => openGoal());
+    root.querySelectorAll('[data-cgoal]').forEach((b) => b.addEventListener('click', () => openGoal(b.dataset.cgoal)));
+  } };
 }
 
 // A short block for the Overview tab.
