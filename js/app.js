@@ -172,7 +172,7 @@ function home(view) {
         ${partner.homeLink()}
         <a href="#/badges"><b>Badges</b><span>${badges.summaryLine()}</span></a>
         <a href="#/library/lists"><b>Lists</b><span>${db.allLists().length ? plural(db.allLists().length, 'list') : 'Favourites and more'}</span></a>
-        ${db.getGoal(year) ? '' : `<button type="button" data-goal="${year}"><b>Set a ${year} goal</b><span>Like 100 films this year</span></button>`}
+        ${(() => { const gy = goalYearToSet(); return db.getGoal(gy) ? '' : `<button type="button" data-goal="${gy}"><b>Set a ${gy} goal</b><span>${gy === year ? 'Like 100 films this year' : 'Get next year ready now'}</span></button>`; })()}
       </nav>`,
       picks: () => `${people.homeSection(people.homePicks(() => { if (!view.dead) render(); }))}`,
       recent: () => `${recent.length ? `<section>
@@ -1412,14 +1412,39 @@ function goalRows(g, { compact = false } = {}) {
   }).join('');
 }
 
+// From 1 December, next year's goals can be set ahead of time. They sit in
+// the same per-year store, so on 1 January they simply become this year's.
+function nextGoalYear(today = new Date()) {
+  return today.getMonth() === 11 ? String(today.getFullYear() + 1) : null;
+}
+
+function goalYearToSet() {
+  return nextGoalYear() || String(new Date().getFullYear());
+}
+
+function goalSummary(g) {
+  return [g.films ? plural(g.films, 'film') : '', g.episodes ? plural(g.episodes, 'episode') : '', g.hours ? plural(g.hours, 'hour') : ''].filter(Boolean).join(' · ');
+}
+
+// The "next year" part of the goals panel, shown in December under this year's goals.
+function nextGoalPart(year) {
+  const ny = nextGoalYear();
+  if (!ny || String(Number(year) + 1) !== ny) return '';
+  const g = db.getGoal(ny);
+  return g
+    ? `<div class="goal-next"><div class="section-head"><h3>${ny} goals</h3><button type="button" class="link" data-goal="${ny}">Edit</button></div><p class="small"><b>${goalSummary(g)}</b></p><p class="muted small">Ready to go. Counting starts on 1 January.</p></div>`
+    : `<div class="goal-next"><h3>${ny} goals</h3><p class="muted small">Get next year ready now. Counting starts on 1 January.</p><button type="button" class="btn small" data-goal="${ny}">Set your ${ny} goals</button></div>`;
+}
+
 function goalPanel(year, { compact = false } = {}) {
   const g = stats.goalProgress(year);
+  const next = nextGoalPart(year);
   if (!g) {
-    if (compact) return '';
-    return `<section class="panel goals"><h2>${year} goals</h2><p class="muted small">Set a target for ${year}, like 100 films, and watch the bar fill up as you log.</p><button type="button" class="btn" data-goal="${year}">Set a ${year} goal</button></section>`;
+    if (compact) return next && db.getGoal(nextGoalYear()) ? `<section class="panel goals">${next}</section>` : '';
+    return `<section class="panel goals"><h2>${year} goals</h2><p class="muted small">Set a target for ${year}, like 100 films, and watch the bar fill up as you log.</p><button type="button" class="btn" data-goal="${year}">Set a ${year} goal</button>${next}</section>`;
   }
   return `<section class="panel goals"><div class="section-head"><h2>${year} goals</h2><button type="button" class="link" data-goal="${year}">Edit</button></div>${goalRows(g, { compact })}
-    ${compact ? '' : '<p class="muted small">Counts diary entries dated this year. The marker shows where an even pace would put you today.</p>'}</section>`;
+    ${compact ? '' : '<p class="muted small">Counts diary entries dated this year. The marker shows where an even pace would put you today.</p>'}${next}</section>`;
 }
 
 function bindGoals(root) {
@@ -1436,7 +1461,7 @@ function openGoal(year) {
       <label>Episodes <input type="number" name="episodes" min="0" inputmode="numeric" value="${g.episodes || ''}" placeholder="${last?.episodes || 500}"></label>
       <label>Hours <input type="number" name="hours" min="0" inputmode="numeric" value="${g.hours || ''}" placeholder="${last?.hours || 400}"></label>
     </div>
-    <p class="muted small">Rewatches count. Things marked seen without a date don't, since they weren't watched this year.</p>
+    <p class="muted small">Rewatches count. Only diary entries dated ${esc(year)} count. Things marked seen without a date don't.</p>
     <footer><span class="spacer"></span><button type="button" class="btn" id="cancel">Cancel</button><button type="submit" class="btn primary">Save</button></footer>
   </form>`;
   const form = modal.querySelector('form');
