@@ -1,9 +1,9 @@
 // Recommended for you, and the upcoming releases calendar.
 //
-// Recommendations start from what you rated highest (8/10 and up), ask TMDB
-// what people who loved those also loved, and rank a title higher the more of
-// your favourites point to it and the higher you rated them. Anything you have
-// seen, started or put on your watchlist is left out.
+// Recommendations weigh your whole log (ratings, and above all what you've
+// watched lately), ask TMDB what people who watched your strongest titles also
+// loved, and check each suggestion against your taste. Anything you have seen,
+// started or put on your watchlist is left out. Details further down.
 //
 // The calendar lists films on the way from the directors and actors you watch
 // most, the next films in franchises you've seen, and new seasons of your
@@ -80,7 +80,22 @@ export function paintPicks(root, items) {
 
 // ---- Recommendations --------------------------------------------------------------
 
-const SEEDS = 30;
+// How the picks are made:
+//
+// 1. Every title in your log gets a weight: how much you liked it (your rating
+//    compared with how you usually rate, so a 7 counts for something if 7 is
+//    your normal) times how recently you watched it. Only real watch dates
+//    count as recent: "seen sometime" entries and old favourites still count,
+//    just for less, so what you've been watching lately leads.
+//    Unrated titles you watched still count a little. Titles you rated low
+//    count against what they lead to.
+// 2. The strongest titles (and the ones you disliked most) ask TMDB what
+//    people who watched them also loved.
+// 3. Every suggestion is then checked against your taste across the whole log
+//    (genres and languages, weighted the same way): a title that only matches
+//    a couple of old films, or a genre you don't watch any more, sinks.
+// 4. Long series (Barbie, Pokémon films, ...) show only their best entry at a
+//    time, unless you've already watched some of that series.
 
 // TMDB's "people who loved this also loved" leans old when your favourites
 // include classics, so older films count for less unless you ask for them.
@@ -100,46 +115,148 @@ export const ERAS = {
   old: { label: 'Before 1990', test: (it) => Number(it.year) > 0 && Number(it.year) < 1990 },
 };
 
-// Your favourites: rated 8/10 or more, best and most recent first.
-export function seeds() {
+const SEEDS = 60;      // titles that ask TMDB, the strongest first
+const AGAINST = 12;    // disliked titles whose suggestions count against
+
+export const MODES = {
+  lately: { label: 'Lately', note: 'what you have been watching and rating lately leads', base: 0.25, boost: 3, halfLife: 180 },
+  all: { label: 'All time', note: 'your whole log counts the same, old favourites included', base: 1, boost: 0.6, halfLife: 365 },
+};
+
+// TV genres come in pairs ("Sci-Fi & Fantasy"); split them so films and shows match.
+const GENRE_ALIAS = { 'Sci-Fi & Fantasy': ['Science Fiction', 'Fantasy'], 'Action & Adventure': ['Action', 'Adventure'], 'War & Politics': ['War'], Kids: ['Family'], Soap: ['Drama'], 'TV Movie': [] };
+export const normGenres = (list) => [...new Set((list || []).flatMap((g) => GENRE_ALIAS[g] || [g]))];
+
+const DAY = 864e5;
+const daysSince = (date, now) => Math.max(0, (now - new Date(`${date}T12:00:00`).getTime()) / DAY);
+
+// Your log as weighted titles. Exported for the tests.
+export function weighted(mode = 'lately', now = Date.now()) {
+  const M = MODES[mode] || MODES.lately;
   const s = db.getState();
   const last = new Map();
-  for (const w of s.watches) if ((w.date || '') > (last.get(w.movieId) || '')) last.set(w.movieId, w.date);
-  let min = 4; // stored on the five-point scale: 4 = 8/10
-  const pick = () => Object.entries(s.library)
-    .filter(([k, e]) => e.rating >= min && s.movies[k] && hasSeen(k))
-    .map(([k, e]) => ({ key: k, title: s.movies[k].title, score: db.score(e.rating), at: last.get(k) || e.updatedAt || '' }))
-    .sort((a, b) => b.score - a.score || b.at.localeCompare(a.at));
-  let out = pick();
-  if (out.length < 5) { min = 3.5; out = pick(); }
-  // Keep room for shows (anime, K-dramas) so films don't crowd them out.
-  const shows = out.filter((x) => db.isTv(x.key)).slice(0, 10);
-  const films = out.filter((x) => !db.isTv(x.key)).slice(0, SEEDS - shows.length);
-  return [...films, ...shows].sort((a, b) => b.score - a.score || b.at.localeCompare(a.at));
+  for (const w of s.watches) if (w.date && w.date > (last.get(w.movieId) || '')) last.set(w.movieId, w.date);
+  const keys = new Set([...db.watchedIds(), ...db.showIds()]);
+  for (const [k, e] of Object.entries(s.library)) if (isTvKey(k) && e.dropped) keys.add(k);
+  const scores = [...keys].map((k) => db.score(s.library[k]?.rating)).filter(Boolean).sort((a, b) => a - b);
+  const usual = scores.length >= 5 ? scores[Math.floor(scores.length / 2)] : 7;
+  const out = [];
+  for (const key of keys) {
+    const m = s.movies[key];
+    if (!m) continue;
+    const e = s.library[key] || {};
+    const score = db.score(e.rating);
+    const date = last.get(key) || null;
+    let like;
+    if (score) like = Math.max(-1, Math.min(1.7, (score - (usual - 1.5)) / 3));
+    else if (e.dropped) like = -0.3;
+    else like = date ? 0.35 : 0.15;
+    const recent = date ? Math.pow(0.5, daysSince(date, now) / M.halfLife) : 0;
+    const weight = like * (M.base + M.boost * recent);
+    out.push({ key, title: m.title, score, date, like, recent, weight, genres: normGenres(m.genres), lang: m.originalLanguage || '' });
+  }
+  return { list: out.sort((a, b) => b.weight - a.weight), usual };
+}
+
+const isTvKey = (k) => String(k).startsWith('tv:');
+
+// What your whole log says you like, weighted the same way: genre and language
+// scores from 0 (not your thing) to 1 (your main thing right now).
+export function tasteOf(list) {
+  const g = new Map(), l = new Map();
+  let total = 0;
+  for (const t of list) {
+    total += Math.abs(t.weight);
+    const share = t.genres.length ? t.weight / Math.sqrt(t.genres.length) : 0;
+    for (const x of t.genres) g.set(x, (g.get(x) || 0) + share);
+    if (t.lang) l.set(t.lang, (l.get(t.lang) || 0) + t.weight);
+  }
+  const norm = (map) => { const top = Math.max(0, ...map.values()); return new Map([...map].map(([k, v]) => [k, top > 0 ? Math.max(0, v) / top : 0])); };
+  return { genres: norm(g), langs: norm(l), total };
+}
+
+// How well a suggestion fits your taste: about 0.35 (nothing in common) to 1.5.
+export function fitOf(it, taste) {
+  const gs = normGenres(it.genres);
+  const gFit = gs.length ? gs.reduce((a, x) => a + (taste.genres.get(x) || 0), 0) / gs.length : 0.4;
+  const best = gs.length ? Math.max(...gs.map((x) => taste.genres.get(x) || 0)) : 0.4;
+  const lFit = taste.langs.get(it.originalLanguage) ?? 0;
+  return (0.35 + 0.8 * (0.6 * gFit + 0.4 * best)) * (0.85 + 0.3 * lFit);
+}
+
+export function seeds(mode = 'lately') {
+  const { list } = weighted(mode);
+  const pos = list.filter((t) => t.weight > 0);
+  // Keep room for shows (anime, K-dramas) so films don't crowd them out, and the other way round.
+  const shows = pos.filter((x) => isTvKey(x.key)).slice(0, 20);
+  const films = pos.filter((x) => !isTvKey(x.key)).slice(0, SEEDS - Math.min(shows.length, 20));
+  const top = [...films, ...shows].sort((a, b) => b.weight - a.weight).slice(0, SEEDS);
+  const against = list.filter((t) => t.weight < -0.2).sort((a, b) => a.weight - b.weight).slice(0, AGAINST);
+  return { top, against, taste: tasteOf(list), all: list };
+}
+
+// Long series: three or more suggestions in the same language whose titles
+// start with the same name ("Barbie in...", "Barbie and..."). Common words
+// don't count.
+const STOP = new Set(['the', 'a', 'an', 'el', 'la', 'le', 'les', 'der', 'die', 'das', 'love', 'life', 'last', 'little', 'night', 'dark', 'black', 'white', 'good', 'great', 'first', 'house', 'girl', 'girls', 'boy', 'boys', 'man', 'men', 'woman', 'women', 'world', 'time', 'days', 'death', 'dead', 'blood', 'city', 'king', 'lady', 'lord', 'mister', 'miss', 'my', 'our', 'your', 'one', 'two', 'three', 'this', 'that', 'what', 'when', 'where', 'how', 'all', 'american', 'big', 'young', 'old', 'new', 'red', 'blue', 'green', 'golden', 'silent', 'secret', 'lost', 'wild', 'hot', 'cold', 'true', 'real', 'happy', 'perfect', 'beautiful', 'sweet', 'summer', 'winter', 'spring', 'christmas', 'home', 'school', 'war', 'star', 'super']);
+export function seriesOf(title) {
+  const words = String(title || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9]+/g) || [];
+  const w = words.find((x) => !['the', 'a', 'an'].includes(x));
+  return w && w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w) ? w : null;
 }
 
 let recMemo = null; // { sig, loaded: Map(seedKey -> items) }
 
 // keep: titles on screen right now. One you've just marked Seen stays put (so a
 // mistap is easy to undo); one you put on your watchlist goes straight away.
-function rank(seedList, loaded, era = 'any', keep = new Set()) {
+function rank(sd, loaded, era = 'any', keep = new Set()) {
   const byKey = new Map();
-  for (const sd of seedList) {
-    const list = loaded.get(sd.key);
-    if (!list?.length) continue;
-    const w = Math.max(1, sd.score - 6);
+  const add = (seed, sign) => {
+    const list = loaded.get(seed.key);
+    if (!list?.length) return;
+    const w = Math.abs(seed.weight);
     list.forEach((it, i) => {
       const key = keyOf(it);
-      const cur = byKey.get(key) || { it, points: 0, from: [] };
-      cur.points += w * (1 - i / 30);
-      cur.from.push(sd);
+      const cur = byKey.get(key) || { it, points: 0, against: 0, from: [] };
+      const p = w * (1 - i / 30);
+      if (sign > 0) { cur.points += p; cur.from.push({ ...seed, p }); } else cur.against += p;
       byKey.set(key, cur);
     });
-  }
-  return [...byKey.entries()]
-    .filter(([key, r]) => (keep.has(key) || !hasSeen(key)) && !db.getEntry(key)?.watchlist && !db.isHidden(key) && r.it.votes >= 20 && ERAS[era].test(r.it))
-    .map(([, r]) => ({ ...r, points: r.points * (1 + Math.min(r.it.voteAvg || 0, 9) / 20) * (ERAS[era].weight ? eraWeight(r.it.year) : 1) }))
+  };
+  sd.top.forEach((s) => add(s, 1));
+  sd.against.forEach((s) => add(s, -1));
+  const s = db.getState();
+  // Series you've already started are fine to show in full.
+  const yours = new Set();
+  for (const t of sd.all) { const k = seriesOf(t.title); if (k) yours.add(`${k}|${t.lang}`); }
+  const groupOf = (it) => { const k = seriesOf(it.title); return k ? `${k}|${it.originalLanguage || ''}` : null; };
+  const rows = [...byKey.entries()]
+    .filter(([key, r]) => r.points > 0 && (keep.has(key) || !hasSeen(key)) && !s.library[key]?.watchlist && !db.isHidden(key) && r.it.votes >= 20 && ERAS[era].test(r.it))
+    .map(([, r]) => {
+      // Several of your titles agreeing counts for more than one strong one.
+      const agree = 1 + 0.15 * Math.min(r.from.length - 1, 6);
+      const fit = fitOf(r.it, sd.taste);
+      const quality = 1 + Math.min(r.it.voteAvg || 0, 9) / 20;
+      const points = Math.max(0, r.points - 0.7 * r.against) * agree * fit * quality * (ERAS[era].weight ? eraWeight(r.it.year) : 1);
+      return { ...r, fit, points };
+    })
+    .filter((r) => r.points > 0)
     .sort((a, b) => b.points - a.points);
+  // One entry per long series at a time; the rest wait at the back.
+  const groups = new Map();
+  for (const r of rows) { const k = groupOf(r.it); if (k) groups.set(k, (groups.get(k) || 0) + 1); }
+  const seenGroup = new Set();
+  const front = [], back = [];
+  for (const r of rows) {
+    const k = groupOf(r.it);
+    if (k && groups.get(k) >= 3 && !yours.has(k)) {
+      if (seenGroup.has(k)) { back.push(r); continue; }
+      seenGroup.add(k);
+      r.series = groups.get(k);
+    }
+    front.push(r);
+  }
+  return [...front, ...back];
 }
 
 const FILTERS = {
@@ -151,11 +268,33 @@ const FILTERS = {
   other: { label: 'Not in English', test: (it) => it.originalLanguage && it.originalLanguage !== 'en' },
 };
 
+const verb = (t) => (t.recent >= 0.5 ? "you've been watching" : t.score >= 9 ? 'you loved' : t.score ? 'you liked' : 'you watched');
 const whyLine = (from) => {
-  const names = from.slice().sort((a, b) => b.score - a.score).slice(0, 2).map((s) => esc(s.title));
-  const more = from.length > 2 ? ` +${from.length - 2}` : '';
-  return `Because you loved ${names.join(' and ')}${more}`;
+  const top = from.slice().sort((a, b) => b.p - a.p);
+  const [a, b] = top;
+  const more = top.length > 2 ? ` +${top.length - 2}` : '';
+  if (!b) return `Because ${verb(a)} ${esc(a.title)}`;
+  return verb(a) === verb(b)
+    ? `Because ${verb(a)} ${esc(a.title)} and ${esc(b.title)}${more}`
+    : `Because ${verb(a)} ${esc(a.title)} and ${verb(b).replace("you've been", '').replace('you ', '').trim()} ${esc(b.title)}${more}`;
 };
+
+const ago = (t) => {
+  if (!t.date) return t.score ? `${t.score}/10, no date` : 'no date';
+  const d = Math.round((Date.now() - new Date(`${t.date}T12:00:00`).getTime()) / 864e5);
+  const when = d < 14 ? `${plural(d, 'day')} ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : d < 730 ? `${Math.round(d / 30)} months ago` : `${Math.round(d / 365)} years ago`;
+  return `${t.score ? `${t.score}/10, ` : ''}watched ${when}`;
+};
+
+function basisHtml(sd, mode) {
+  const genres = [...sd.taste.genres].filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  return `<details class="small seeds"><summary>What these are based on</summary>
+    <p>Your whole log counts: ${plural(sd.all.length, 'title')}, ${MODES[mode].note}.</p>
+    ${genres.length ? `<p><b>Your taste ${mode === 'lately' ? 'right now' : 'overall'}:</b> ${genres.map(([g, v]) => `${esc(g)} ${Math.round(v * 100)}`).join(' · ')}</p>` : ''}
+    <p><b>Leading the picks:</b> ${sd.top.slice(0, 20).map((t) => `<a href="${linkFor(t.key)}">${esc(t.title)}</a> <span class="muted">(${ago(t)})</span>`).join(' · ')}${sd.top.length > 20 ? ` and ${sd.top.length - 20} more` : ''}</p>
+    ${sd.against.length ? `<p><b>Counting against:</b> ${sd.against.map((t) => `<a href="${linkFor(t.key)}">${esc(t.title)}</a> <span class="muted">(${t.score ? `${t.score}/10` : 'dropped'})</span>`).join(' · ')}</p>` : ''}
+  </details>`;
+}
 
 // How many suggestions one batch shows. "Show me others" moves on to the next batch.
 const BATCH = 60;
@@ -163,18 +302,20 @@ const BATCH = 60;
 export function recsView(view, _, params) {
   let filter = FILTERS[params?.get('f')] ? params.get('f') : 'all';
   let era = ERAS[params?.get('e')] ? params.get('e') : 'any';
-  const url = () => { const q = new URLSearchParams(); if (filter !== 'all') q.set('f', filter); if (era !== 'any') q.set('e', era); return `#/recs${q.toString() ? `?${q}` : ''}`; };
-  const seedList = seeds();
-  const sig = seedList.map((s) => s.key).join(',');
+  let mode = MODES[params?.get('m')] ? params.get('m') : 'lately';
+  const url = () => { const q = new URLSearchParams(); if (filter !== 'all') q.set('f', filter); if (era !== 'any') q.set('e', era); if (mode !== 'lately') q.set('m', mode); return `#/recs${q.toString() ? `?${q}` : ''}`; };
+  // loaded: TMDB's answers per title (also kept a week on the device).
   // passed: suggestions from earlier batches, skipped until you've been through them all.
   // Kept until the app is reloaded, so going into a title and back keeps your batch.
-  if (!recMemo || recMemo.sig !== sig) recMemo = { sig, loaded: new Map(), failed: null, passed: new Set() };
+  if (!recMemo) recMemo = { loaded: new Map(), failed: null, passed: new Set() };
   const { loaded, passed } = recMemo;
+  let sd = seeds(mode);
+  const asking = () => [...sd.top, ...sd.against];
   let items = [];
   let pool = [];
 
   const render = () => {
-    const ranked = rank(seedList, loaded, era, new Set(items.map(keyOf)));
+    const ranked = rank(sd, loaded, era, new Set(items.map(keyOf)));
     const counts = Object.fromEntries(Object.entries(FILTERS).map(([k, f]) => [k, ranked.filter((r) => f.test(r.it)).length]));
     pool = ranked.filter((r) => FILTERS[filter].test(r.it));
     const fresh = pool.filter((r) => !passed.has(keyOf(r.it)));
@@ -182,23 +323,28 @@ export function recsView(view, _, params) {
     const after = fresh.length - shown.length;
     const batchNo = Math.floor((pool.length - fresh.length) / BATCH) + 1;
     items = shown.map((r) => r.it);
-    const pending = seedList.length - loaded.size;
+    const all = asking();
+    const done = all.filter((s) => loaded.has(s.key)).length;
+    const pending = all.length - done;
     app.innerHTML = `<h1>Recommended for you</h1>
       ${tmdb.hasKey() ? '' : keyMissingBanner()}
-      <p class="muted small lead">Picked from what people who loved your favourites also loved. ${seedList.length ? `Based on your ${plural(seedList.length, 'top-rated title')}.` : ''} Anything you've seen or put on your watchlist is left out, and adding one to your watchlist takes it off this list.</p>
-      ${!seedList.length ? `<section class="empty-hero"><p>Rate a few films or shows 8/10 or higher and recommendations show up here.</p></section>` : `
+      <p class="muted small lead">Based on your whole log: what you rate highly, and most of all what you've been watching lately. Anything you've seen or put on your watchlist is left out, and adding one to your watchlist takes it off this list.</p>
+      ${!sd.top.length ? `<section class="empty-hero"><p>Log and rate a few films or shows and recommendations show up here.</p></section>` : `
+      <div class="filter-row wrap" role="group" aria-label="Based on">
+        ${Object.entries(MODES).map(([k, m]) => `<button type="button" class="chip ${k === mode ? 'sel' : ''}" data-m="${k}" title="${esc(m.note)}">${m.label}</button>`).join('')}
+      </div>
       <div class="filter-row wrap" role="group" aria-label="Show">
-        ${Object.entries(FILTERS).map(([k, f]) => `<button type="button" class="chip ${k === filter ? 'sel' : ''}" data-f="${k}" ${counts[k] || k === filter ? '' : 'disabled'}>${f.label}${loaded.size ? ` ${counts[k]}` : ''}</button>`).join('')}
+        ${Object.entries(FILTERS).map(([k, f]) => `<button type="button" class="chip ${k === filter ? 'sel' : ''}" data-f="${k}" ${counts[k] || k === filter ? '' : 'disabled'}>${f.label}${done ? ` ${counts[k]}` : ''}</button>`).join('')}
       </div>
       <div class="filter-row wrap" role="group" aria-label="Era">
         ${Object.entries(ERAS).map(([k, e]) => `<button type="button" class="chip ${k === era ? 'sel' : ''}" data-e="${k}">${e.label}</button>`).join('')}
       </div>
-      ${pending > 0 && !recMemo.failed ? `<p class="muted small">Looking at your favourites… ${loaded.size} of ${seedList.length}</p>` : ''}
+      ${pending > 0 && !recMemo.failed ? `<p class="muted small">Looking through your log… ${done} of ${all.length}</p>` : ''}
       ${recMemo.failed ? errorText(recMemo.failed) : ''}
       ${shown.length ? `<div class="recs-batch"><p class="muted small">${pool.length > BATCH ? `Batch ${batchNo} · ` : ''}${plural(shown.length, 'suggestion')}${after ? `, ${after} more after these` : ''}. Not feeling one? Press ✕ and another takes its place. It stays away for half a year.</p>${refreshBtn()}</div>
-      ${pickGrid(shown.map((r) => ({ it: r.it, why: whyLine(r.from) })), { dismiss: true })}
-      <p class="recs-more">${refreshBtn()}</p>` : loaded.size && !pending ? '<section class="empty-hero"><p>Nothing new here. Try another filter, or rate more favourites.</p></section>' : ''}
-      ${seedList.length ? `<details class="small seeds"><summary>Your favourites these come from</summary><p>${seedList.map((s) => `<a href="${linkFor(s.key)}">${esc(s.title)}</a> ${s.score}`).join(' · ')}</p></details>` : ''}`}`;
+      ${pickGrid(shown.map((r) => ({ it: r.it, why: `${whyLine(r.from)}${r.series ? ` · one of ${r.series} in a series, the rest come later` : ''}` })), { dismiss: true })}
+      <p class="recs-more">${refreshBtn()}</p>` : done && !pending ? '<section class="empty-hero"><p>Nothing new here. Try another filter, or rate more favourites.</p></section>' : ''}
+      ${basisHtml(sd, mode)}`}`;
     app.querySelectorAll('[data-more]').forEach((b) => (b.onclick = () => {
       items.forEach((it) => passed.add(keyOf(it)));
       const restart = !pool.some((r) => !passed.has(keyOf(r.it)));
@@ -207,6 +353,16 @@ export function recsView(view, _, params) {
       render();
       window.scrollTo(0, 0);
       if (restart) toast("That's every suggestion. Back to the top picks.");
+    }));
+    app.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => {
+      if (mode === b.dataset.m) return;
+      mode = b.dataset.m;
+      sd = seeds(mode);
+      items = [];
+      passed.clear();
+      history.replaceState(null, '', url());
+      render();
+      load();
     }));
     app.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => {
       filter = b.dataset.f;
@@ -238,26 +394,32 @@ export function recsView(view, _, params) {
     return `<button type="button" class="chip refresh-chip" data-more>↻ ${others ? 'Show me others' : 'Start over'}</button>`;
   };
 
+  // Asks TMDB about each title not asked yet, three at a time.
+  let running = false;
+  const load = async () => {
+    if (!tmdb.hasKey() || running) return;
+    running = true;
+    const todo = asking().filter((s) => !loaded.has(s.key));
+    let i = 0, last = Date.now();
+    const worker = async () => {
+      while (i < todo.length && !view.dead) {
+        const one = todo[i++];
+        try { loaded.set(one.key, await tmdb.recommendations(one.key)); }
+        catch (e) { loaded.set(one.key, []); if (e.message === 'BAD_KEY' || e.message === 'NO_KEY') { recMemo.failed = e; return; } }
+        if (Date.now() - last > 400) { last = Date.now(); if (!view.dead) render(); }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    running = false;
+    if (!view.dead) { render(); if (asking().some((s) => !loaded.has(s.key)) && !recMemo.failed) load(); }
+  };
+
   bindPickGrid(app, () => items, view);
   // Any change (watchlist, Seen, sync) redraws, so a title you put on your
   // watchlist leaves the list at once and the next one takes its place.
   view.refresh = render;
   render();
-  if (!tmdb.hasKey()) return;
-  (async () => {
-    const todo = seedList.filter((s) => !loaded.has(s.key));
-    let i = 0, last = Date.now();
-    const worker = async () => {
-      while (i < todo.length && !view.dead) {
-        const sd = todo[i++];
-        try { loaded.set(sd.key, await tmdb.recommendations(sd.key)); }
-        catch (e) { loaded.set(sd.key, []); if (e.message === 'BAD_KEY' || e.message === 'NO_KEY') { recMemo.failed = e; return; } }
-        if (Date.now() - last > 400) { last = Date.now(); if (!view.dead) render(); }
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
-    if (!view.dead) render();
-  })();
+  load();
 }
 
 // ---- Upcoming releases ---------------------------------------------------------------

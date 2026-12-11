@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { sampleLog, partnerLog, tmdbAnswer, FakeGitHub, ymd, TODAY } from './fixtures.mjs';
+import { sampleLog, partnerLog, tasteLog, tmdbAnswer, FakeGitHub, ymd, TODAY } from './fixtures.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -240,6 +240,34 @@ await test('recommendations lean less on old films, and ✕ swaps one out', asyn
   const old = await a.page.$$eval('.pick-cell .cell-meta .muted', (els) => els.map((e) => Number(e.textContent.slice(0, 4))).filter(Boolean));
   assert(old.length && old.every((y) => y < 1990), `Before 1990 should only show old films: ${old}`);
   noErrors(a.errors, 'recs');
+  await a.close();
+});
+
+await test('recommendations follow recent watching, and a long series shows one entry', async () => {
+  const a = await open({ log: tasteLog() });
+  await go(a.page, '#/recs');
+  const ready = () => a.page.waitForFunction(() => !/Looking through your log/.test(document.body.textContent) && document.querySelectorAll('.pick-cell').length > 10, null, { timeout: 10000 });
+  await ready();
+  const titles = () => a.page.$$eval('.pick-cell .cell-title', (els) => els.map((e) => e.textContent));
+  const lately = await titles();
+  assert(lately.slice(0, 8).every((t) => t.endsWith('(scary)')), `recent horror should lead, got ${lately.slice(0, 10)}`);
+  const barbies = lately.map((t, i) => (t.startsWith('Barbie') ? i : -1)).filter((i) => i >= 0);
+  const lastOther = Math.max(...lately.map((t, i) => (t.startsWith('Barbie') ? -1 : i)));
+  assert(barbies.length >= 1 && barbies.slice(1).every((i) => i > lastOther), `only one Barbie film should come before the rest: ${lately}`);
+  // All time: the 10/10 Lion King counts fully again.
+  await a.page.click('[data-m="all"]');
+  await ready();
+  const all = await titles();
+  assert(all.some((t) => t.endsWith('(cartoon)')), 'All time should still include the Lion King picks');
+  const lead = await a.page.$eval('details.seeds a', (e) => e.textContent);
+  assert(lead === 'The Lion King', `All time should put the 10/10 first, got ${lead}`);
+  await a.page.click('[data-m="lately"]');
+  await ready();
+  const leadNow = await a.page.$eval('details.seeds a', (e) => e.textContent);
+  assert(leadNow.startsWith('Horror'), `Lately should put recent watching first, got ${leadNow}`);
+  const basis = await a.page.$eval('details.seeds', (d) => d.textContent);
+  assert(/8 titles/.test(basis) && /Horror/.test(basis), `the basis should list the whole log and taste: ${basis.slice(0, 200)}`);
+  noErrors(a.errors, 'recs taste');
   await a.close();
 });
 
