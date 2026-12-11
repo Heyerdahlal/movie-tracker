@@ -12,7 +12,9 @@
 //                       one of their recommendations ("added", "seen", "no"),
 //                       "w:<watchId>" for one of their watched-together entries
 //                       ("logged", "skip").
-//   couple.goals[year]  a shared goal: { films, episodes }. The newest of the
+//   couple.goals[year]  a shared goal: { titles, films, episodes }. titles =
+//                       films and seasons finished together; episodes is no
+//                       longer offered but kept if saved earlier. The newest of the
 //                       two logs counts, so either of you can set it.
 //   couple.services.ours  { names: [...] } streaming services you have.
 //
@@ -24,6 +26,7 @@ import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as partner from './partner.js';
 import * as browseUi from './browse.js';
+import * as stats from './stats.js';
 import { norm as svcNorm } from './streams.js';
 import { TIERS, card as badgeCard } from './badges.js';
 import { app, modal, esc, fmtDate, plural, epLabel, linkFor, poster, stars, fmtScore, fmtRuntime, toast } from './ui.js';
@@ -575,13 +578,24 @@ function togetherFacts() {
   for (const w of all) if (w.service || w.where) { const k = w.where === 'cinema' ? 'Cinema' : w.service || ''; if (k) places.set(k, (places.get(k) || 0) + 1); }
   return { all, films, eps, epCount: epCount(eps), minutes, byYear, months, cinema, genres, shows, places,
     filmsThisYear: films.filter((w) => w.date.startsWith(year())).length,
-    epsThisYear: epCount(eps.filter((w) => w.date.startsWith(year()))) };
+    epsThisYear: epCount(eps.filter((w) => w.date.startsWith(year()))),
+    done: finishedTogether(all, year()) };
+}
+
+// Titles finished together in a year, counted like your own "titles finished":
+// each film watched together counts once, and each season you finished counts
+// when the episode that finished it was watched together.
+function finishedTogether(all, y) {
+  const films = new Set(all.filter((w) => !db.isTv(w.movieId) && w.date.startsWith(y)).map((w) => w.movieId));
+  const seasons = (stats.finishedByYear().get(y) || []).filter((x) => x.season && all.some((w) =>
+    w.movieId === x.key && Number(w.season) === x.season && days(w.date, x.date) <= 1)).length;
+  return { films: films.size, titles: films.size + seasons };
 }
 
 export function sharedGoal(y = year()) {
   const a = db.getCouple('goals')[y], b = theirCouple('goals')[y];
   const g = !a ? b : !b ? a : (a.updatedAt || '') >= (b.updatedAt || '') ? a : b;
-  return g && (g.films || g.episodes) ? g : null;
+  return g && (g.titles || g.films || g.episodes) ? g : null;
 }
 
 function couplesBadges(f) {
@@ -628,7 +642,7 @@ function bars(entries, max = 8) {
 function goalBox(f) {
   const g = sharedGoal();
   const y = year();
-  if (!g) return `<section class="panel"><h2>${y} goal together</h2><p class="small">Set a goal for the two of you, like 50 films together this year. ${who()} sees it too.</p><div class="row"><button type="button" class="btn primary" id="cGoalSet">Set a goal</button></div>${nextGoalPart()}</section>`;
+  if (!g) return `<section class="panel"><h2>${y} goal together</h2><p class="small">Set a goal for the two of you, like 50 titles finished together this year. ${who()} sees it too.</p><div class="row"><button type="button" class="btn primary" id="cGoalSet">Set a goal</button></div>${nextGoalPart()}</section>`;
   const line = (label, have, want) => {
     if (!want) return '';
     const pct = Math.min(100, Math.round((100 * have) / want));
@@ -637,7 +651,7 @@ function goalBox(f) {
     return `<div class="goal-line"><span><b>${have}</b> / ${want} ${label}</span><span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${have >= want ? 'Goal reached!' : have >= pace ? `Ahead of pace (${pace} by today)` : `${pace - have} behind pace`}</span></div>`;
   };
   return `<section class="panel"><div class="section-head"><h2>${y} goal together</h2><button type="button" class="link small" id="cGoalSet">Change</button></div>
-    ${line('films together', f.filmsThisYear, g.films)}${line('episodes together', f.epsThisYear, g.episodes)}${nextGoalPart()}</section>`;
+    ${line('titles finished together', f.done.titles, g.titles)}${line('films together', f.done.films, g.films)}${line('episodes together', f.epsThisYear, g.episodes)}${nextGoalPart()}</section>`;
 }
 
 // From 1 December the two of you can set next year's goal ahead of time.
@@ -651,7 +665,7 @@ function nextGoalPart() {
   const ny = nextYear();
   if (!ny) return '';
   const g = sharedGoal(ny);
-  const what = g ? [g.films ? `${g.films} films` : '', g.episodes ? `${g.episodes} episodes` : ''].filter(Boolean).join(' · ') : '';
+  const what = g ? [g.titles ? `${g.titles} titles finished` : '', g.films ? `${g.films} films` : '', g.episodes ? `${g.episodes} episodes` : ''].filter(Boolean).join(' · ') : '';
   return `<div class="goal-next"><div class="section-head"><h3>${ny} goal together</h3><button type="button" class="link small" data-cgoal="${ny}">${g ? 'Change' : 'Set it now'}</button></div>
     <p class="muted small">${g ? `<b>${what}</b>. Counting starts on 1 January.` : `Get next year ready now. ${who()} sees it too.`}</p></div>`;
 }
@@ -659,16 +673,17 @@ function nextGoalPart() {
 function openGoal(y = year()) {
   const g = sharedGoal(y) || {};
   modal.innerHTML = `<form method="dialog" class="log-form"><header><h2>${y} goal together</h2><p class="muted">You and ${who()}</p></header>
-    <label>Films together <input type="number" name="films" min="0" max="1000" inputmode="numeric" value="${g.films || ''}" placeholder="e.g. 50"></label>
-    <label>Episodes together <input type="number" name="episodes" min="0" max="10000" inputmode="numeric" value="${g.episodes || ''}" placeholder="e.g. 200"></label>
-    <p class="small muted">Counts diary entries where one of you ticked the other under “With”.</p>
+    <label>Titles finished together <input type="number" name="titles" min="0" max="5000" inputmode="numeric" value="${g.titles || ''}" placeholder="e.g. 50"></label>
+    <label>Films together <input type="number" name="films" min="0" max="1000" inputmode="numeric" value="${g.films || ''}" placeholder="e.g. 30"></label>
+    ${g.episodes ? `<label>Episodes together <input type="number" name="episodes" min="0" max="10000" inputmode="numeric" value="${g.episodes}"></label><p class="small muted">Episodes goals are no longer offered. Empty the box to remove it.</p>` : ''}
+    <p class="small muted">Titles finished counts films and seasons. A film counts once. A season counts when the episode that finished it was watched together. Counts diary entries where one of you ticked the other under “With”.</p>
     <footer><span class="spacer"></span><button type="button" class="btn" id="gCancel">Cancel</button><button type="submit" class="btn primary">Save</button></footer></form>`;
   const form = modal.querySelector('form');
   modal.querySelector('#gCancel').onclick = () => modal.close();
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const n = (v) => Math.max(0, Math.round(Number(v) || 0));
-    db.setCouple('goals', y, { films: n(form.films.value), episodes: n(form.episodes.value) });
+    db.setCouple('goals', y, { titles: n(form.titles.value), films: n(form.films.value), episodes: n(form.episodes?.value) });
     modal.close();
     toast('Goal saved');
   });
@@ -719,7 +734,7 @@ export function overviewExtra() {
       <a href="#/together/pick"><b>Movie night</b><span>Pick from your watchlists</span></a>
       <a href="#/together/swipe"><b>Swipe to match</b><span>Say yes or no, see what you both want</span></a>
       <a href="#/together/recs"><b>Recommend</b><span>What ${who()} might like</span></a>
-      <a href="#/together/stats"><b>Together</b><span>${g ? (g.films ? `${f.filmsThisYear}/${g.films} films toward your ${year()} goal` : `${f.epsThisYear}/${g.episodes} episodes toward your ${year()} goal`) : 'Stats, goals and couple badges'}</span></a>
+      <a href="#/together/stats"><b>Together</b><span>${g ? (g.titles ? `${f.done.titles}/${g.titles} titles finished toward your ${year()} goal` : g.films ? `${f.done.films}/${g.films} films toward your ${year()} goal` : `${f.epsThisYear}/${g.episodes} episodes toward your ${year()} goal`) : 'Stats, goals and couple badges'}</span></a>
     </nav>`;
 }
 

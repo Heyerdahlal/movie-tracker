@@ -72,28 +72,10 @@ function facts() {
   }
   const max = (m) => Math.max(0, ...m.values());
 
-  // Titles finished per calendar year: each film with a dated watch that year
-  // (once per year, however often it was seen), plus each season finished that
-  // year. A season counts in the year of the latest diary date among its
-  // episodes, once every episode of a fully aired season is seen.
-  const titlesPerYear = new Map(), yearItems = new Map();
-  const bump = (y, item) => { titlesPerYear.set(y, (titlesPerYear.get(y) || 0) + 1); push(yearItems, y, item); };
-  const filmYears = new Map(); // "id@year" -> latest date that year
-  for (const w of movieWatches) if (w.date) { const k = `${w.movieId}@${w.date.slice(0, 4)}`; if (w.date > (filmYears.get(k) || '')) filmYears.set(k, w.date); }
-  for (const [k, d] of filmYears) bump(k.slice(-4), { key: k.slice(0, -5), date: d });
-  for (const x of shows) {
-    const seen = db.seenEpisodes(x.key);
-    const lastDate = new Map(); // season -> latest dated watch
-    for (const w of s.watches) if (w.movieId === x.key && w.kind === 'tv' && w.date && w.date > (lastDate.get(Number(w.season)) || '')) lastDate.set(Number(w.season), w.date);
-    for (const sn of x.m.seasons || []) {
-      const n = sn.n, eps = sn.episodes || 0, d = lastDate.get(n);
-      if (!n || !eps || !d || db.airedCount(x.m, n) < eps) continue;
-      const set = seen.get(n) || new Set();
-      let all = true;
-      for (let i = 1; i <= eps && all; i++) all = set.has(i);
-      if (all) bump(d.slice(0, 4), { key: x.key, season: n, date: d });
-    }
-  }
+  // Titles finished per calendar year (films and seasons), the same count as
+  // the "titles finished" goal.
+  const yearItems = stats.finishedByYear();
+  const titlesPerYear = new Map([...yearItems].map(([y, list]) => [y, list.length]));
   const streakInfo = stats.streaks(s.watches.map((w) => w.date).filter(Boolean), dayStr(new Date()));
   const streak = streakInfo.best.length;
 

@@ -172,7 +172,7 @@ function home(view) {
         ${partner.homeLink()}
         <a href="#/badges"><b>Badges</b><span>${badges.summaryLine()}</span></a>
         <a href="#/library/lists"><b>Lists</b><span>${db.allLists().length ? plural(db.allLists().length, 'list') : 'Favourites and more'}</span></a>
-        ${(() => { const gy = goalYearToSet(); return db.getGoal(gy) ? '' : `<button type="button" data-goal="${gy}"><b>Set a ${gy} goal</b><span>${gy === year ? 'Like 100 films this year' : 'Get next year ready now'}</span></button>`; })()}
+        ${(() => { const gy = goalYearToSet(); return db.getGoal(gy) ? '' : `<button type="button" data-goal="${gy}"><b>Set a ${gy} goal</b><span>${gy === year ? 'Like 100 titles finished this year' : 'Get next year ready now'}</span></button>`; })()}
       </nav>`,
       picks: () => `${people.homeSection(people.homePicks(() => { if (!view.dead) render(); }))}`,
       recent: () => `${recent.length ? `<section>
@@ -1423,7 +1423,7 @@ function goalYearToSet() {
 }
 
 function goalSummary(g) {
-  return [g.films ? plural(g.films, 'film') : '', g.episodes ? plural(g.episodes, 'episode') : '', g.hours ? plural(g.hours, 'hour') : ''].filter(Boolean).join(' · ');
+  return [g.titles ? `${plural(g.titles, 'title')} finished` : '', g.films ? plural(g.films, 'film') : '', g.episodes ? plural(g.episodes, 'episode') : '', g.hours ? plural(g.hours, 'hour') : ''].filter(Boolean).join(' · ');
 }
 
 // The "next year" part of the goals panel, shown in December under this year's goals.
@@ -1441,10 +1441,10 @@ function goalPanel(year, { compact = false } = {}) {
   const next = nextGoalPart(year);
   if (!g) {
     if (compact) return next && db.getGoal(nextGoalYear()) ? `<section class="panel goals">${next}</section>` : '';
-    return `<section class="panel goals"><h2>${year} goals</h2><p class="muted small">Set a target for ${year}, like 100 films, and watch the bar fill up as you log.</p><button type="button" class="btn" data-goal="${year}">Set a ${year} goal</button>${next}</section>`;
+    return `<section class="panel goals"><h2>${year} goals</h2><p class="muted small">Set a target for ${year}, like 100 titles finished, and watch the bar fill up as you log.</p><button type="button" class="btn" data-goal="${year}">Set a ${year} goal</button>${next}</section>`;
   }
   return `<section class="panel goals"><div class="section-head"><h2>${year} goals</h2><button type="button" class="link" data-goal="${year}">Edit</button></div>${goalRows(g, { compact })}
-    ${compact ? '' : '<p class="muted small">Counts diary entries dated this year. The marker shows where an even pace would put you today.</p>'}${next}</section>`;
+    ${compact ? '' : '<p class="muted small">Counts diary entries dated this year. A film counts once, a season once every episode is seen. The marker shows where an even pace would put you today.</p>'}${next}</section>`;
 }
 
 function bindGoals(root) {
@@ -1457,11 +1457,13 @@ function openGoal(year) {
   modal.innerHTML = `<form method="dialog" class="log-form">
     <header><h2>${esc(year)} goals</h2><p class="muted">Fill in any you like. Leave the rest empty.</p></header>
     <div class="ep-pick goal-pick">
+      <label>Titles finished <input type="number" name="titles" min="0" inputmode="numeric" value="${g.titles || ''}" placeholder="${last?.titles || 365}"></label>
       <label>Films <input type="number" name="films" min="0" inputmode="numeric" value="${g.films || ''}" placeholder="${last?.films || 100}"></label>
-      <label>Episodes <input type="number" name="episodes" min="0" inputmode="numeric" value="${g.episodes || ''}" placeholder="${last?.episodes || 500}"></label>
-      <label>Hours <input type="number" name="hours" min="0" inputmode="numeric" value="${g.hours || ''}" placeholder="${last?.hours || 400}"></label>
+      ${g.episodes ? `<label>Episodes <input type="number" name="episodes" min="0" inputmode="numeric" value="${g.episodes}"></label>` : ''}
+      ${g.hours ? `<label>Hours <input type="number" name="hours" min="0" inputmode="numeric" value="${g.hours}"></label>` : ''}
     </div>
-    <p class="muted small">Rewatches count. Only diary entries dated ${esc(year)} count. Things marked seen without a date don't.</p>
+    <p class="muted small">Titles finished counts films and seasons together. A film counts once a year, even if you watch it twice. A season counts when you've seen every episode, in the year of its last episode. Only diary entries dated ${esc(year)} count.</p>
+    ${g.episodes || g.hours ? '<p class="muted small">Episodes and hours goals are no longer offered. Empty the box to remove yours.</p>' : ''}
     <footer><span class="spacer"></span><button type="button" class="btn" id="cancel">Cancel</button><button type="submit" class="btn primary">Save</button></footer>
   </form>`;
   const form = modal.querySelector('form');
@@ -1469,7 +1471,7 @@ function openGoal(year) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(form);
-    db.setGoal(year, { films: fd.get('films'), episodes: fd.get('episodes'), hours: fd.get('hours') });
+    db.setGoal(year, { titles: fd.get('titles'), films: fd.get('films'), episodes: fd.get('episodes'), hours: fd.get('hours') });
     modal.close();
     toast(db.getGoal(year) ? `${year} goal saved. Go get it!` : 'Goal cleared');
   });
