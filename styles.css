@@ -656,6 +656,10 @@ body.has-back .movie > .hero { padding-top: 64px; }
 .cal-month h2 { margin-top: 8px; }
 .seeds { margin-top: 20px; }
 .seeds summary { cursor: pointer; color: var(--muted); }
+.recs-batch { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
+.recs-batch p { margin: 0; flex: 1 1 260px; }
+.recs-more { text-align: center; margin: 16px 0 4px; }
+.refresh-chip { white-space: nowrap; }
 
 /* ---- Tonight ---- */
 .tonight-filters h2 { margin: 10px 0 6px; font-weight: 600; }
