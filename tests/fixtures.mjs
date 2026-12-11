@@ -46,6 +46,22 @@ export function sampleLog() {
   return { schemaVersion: 1, movies, library, watches, deletedWatches: {}, lists: {}, goals: { [String(TODAY.getFullYear())]: { films: 10, episodes: 0, hours: 0, updatedAt: iso(10) } }, collections: {}, couple: {}, duels: {} };
 }
 
+// For recommendations: horror lately, an old 10/10 with no date, and two
+// cartoons rated well a long time ago.
+export function tasteLog() {
+  const movies = {}, library = {}, watches = [];
+  const add = (key, title, genres, stored, date, extra = {}) => {
+    movies[key] = key.startsWith('tv:') ? show(Number(key.slice(3)), title, { genres, originalLanguage: 'en', countries: ['GB'] }) : film(Number(key), title, 2010, { genres });
+    library[key] = { seen: !date, rating: stored, watchlist: false, updatedAt: iso(50), ...extra };
+    if (date) watches.push({ id: `t${key}`, movieId: key, date, rating: stored, note: '', createdAt: iso(50), updatedAt: iso(50), source: 'app' });
+  };
+  for (let i = 1; i <= 5; i++) add(String(700 + i), `Horror ${i}`, ['Horror', 'Thriller'], 3.5, daysAgo(i * 20));
+  add('710', 'The Lion King', ['Animation', 'Family', 'Drama'], 5, null);
+  add('tv:711', 'Hilda', ['Animation', 'Kids'], 4, null, { kind: 'tv', eps: { 1: { r: '1-4', at: iso(30) } } });
+  add('712', 'The Fox and the Hound', ['Animation', 'Family'], 4, yearsAgo(6));
+  return { schemaVersion: 1, movies, library, watches, deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {}, duels: {} };
+}
+
 // A partner log, for the shared-viewing parts.
 export function partnerLog() {
   const log = sampleLog();
@@ -68,6 +84,20 @@ export function tmdbAnswer(url) {
   }
   if (p === '/search/person') return { results: [{ id: 77, name: q, popularity: 5, known_for_department: 'Directing' }] };
   if (p === '/search/multi') return { results: [tmdbItem(1, 'Parasite', 2019)] };
+  if (/^\/(movie|tv)\/7\d\d\/recommendations$/.test(p)) {
+    // The taste log (tasteLog below): horror lately, a 10/10 Lion King with no
+    // date, and two cartoons that TMDB links to a pile of Barbie films.
+    const seed = Number(p.split('/')[2]);
+    const SCARY = ['Hereditary', 'Midsommar', 'Babadook', 'Ringu', 'Insidious', 'Sinister', 'Conjuring', 'Annabelle', 'Smile', 'Barbarian', 'Pearl', 'Nope', 'Suspiria', 'Kairo'];
+    const TOONS = ['Mulan', 'Tarzan', 'Bambi', 'Dumbo', 'Hercules', 'Pocahontas', 'Aladdin', 'Pinocchio'];
+    const horror = Array.from({ length: 8 }, (_, i) => tmdbItem(7100 + i + (seed % 3) * 3, `${SCARY[i + (seed % 3) * 3]} (scary)`, 2015 + (i % 8), { genre_ids: [27, 53] }));
+    const disney = TOONS.map((t, i) => tmdbItem(7200 + i, `${t} (cartoon)`, 2001 + i, { genre_ids: [16, 10751] }));
+    const barbie = ['Barbie in the Nutcracker', 'Barbie as Rapunzel', 'Barbie and the Magic of Pegasus', 'Barbie: Princess Charm School', 'Barbie in a Mermaid Tale', 'Barbie & Her Sisters'].map((t, i) => tmdbItem(7300 + i, t, 2005 + i, { genre_ids: [16, 10751, 14], vote_average: 7.2 }));
+    if (seed >= 701 && seed <= 705) return { results: horror, total_pages: 1 };
+    if (seed === 710) return { results: disney, total_pages: 1 };
+    const out = [...barbie, tmdbItem(7400 + seed, `Fox Friends ${seed}`, 2012, { genre_ids: [16, 10751] })];
+    return { results: p.startsWith('/tv/') ? out.map((m) => ({ ...m, name: m.title, first_air_date: m.release_date, media_type: 'tv' })) : out, total_pages: 1 };
+  }
   if (/^\/(movie|tv)\/\d+\/recommendations$/.test(p)) {
     // Lots of old films and a few new ones, to check the era balance.
     // Like TMDB: 20 results, the old ones first.
