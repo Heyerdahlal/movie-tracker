@@ -313,19 +313,29 @@ export function goalProgress(year, today = new Date()) {
   const start = new Date(y, 0, 1), end = new Date(y + 1, 0, 1);
   const frac = today < start ? 0 : today >= end ? 1 : (today - start) / (end - start);
   const weeksLeft = Math.max(0, (end - today) / (7 * 864e5));
-  const row = (target, n, what) => {
+  const row = (target, n, what, id) => {
     if (!target) return null;
     const expected = target * frac;
-    return { what, target, done: n, pct: Math.min(1, n / target), expected, ahead: Math.round(n - expected), perWeek: weeksLeft > 0.5 ? Math.max(0, (target - n) / weeksLeft) : null, reached: n >= target };
+    return { id, what, target, done: n, pct: Math.min(1, n / target), expected, ahead: Math.round(n - expected), perWeek: weeksLeft > 0.5 ? Math.max(0, (target - n) / weeksLeft) : null, reached: n >= target };
+  };
+  // A show to finish: every aired episode seen, counted all time (a show
+  // started before the year still counts what was already seen).
+  const showRow = (key) => {
+    const p = db.showProgress(key);
+    const total = Math.max(1, p.total);
+    return { id: 'show', show: key, title: p.show?.title || 'Unknown show', what: `episodes of ${p.show?.title || 'a show'}`, target: p.total, done: p.done, pct: Math.min(1, p.done / total), reached: p.finished, perWeek: !p.finished && weeksLeft > 0.5 ? (p.total - p.done) / weeksLeft : null };
   };
   return {
     year: String(year),
     frac,
     rows: [
-      row(goal.titles, done.length, 'titles finished'),
-      row(goal.films, films, 'films'),
-      row(goal.episodes, r?.totals.episodes, 'episodes'),
-      row(goal.hours, r ? Math.floor(r.totals.minutes / 60) : 0, 'hours'),
+      row(goal.titles, done.length, 'titles finished', 'titles'),
+      row(goal.films, films, 'films', 'films'),
+      row(goal.episodes, r?.totals.episodes, 'episodes', 'episodes'),
+      row(goal.hours, r ? Math.floor(r.totals.minutes / 60) : 0, 'hours', 'hours'),
+      ...(goal.shows || []).map(showRow),
     ].filter(Boolean),
+    // What was finished that year, for the goals page.
+    items: done,
   };
 }

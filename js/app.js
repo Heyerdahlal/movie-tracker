@@ -45,6 +45,8 @@ import * as personality from './personality.js';
 import * as xmas from './xmas.js';
 import * as fun from './fun.js';
 import * as homeLayout from './homelayout.js';
+import { goalPanel, goalRows, bindGoals, goalYearToSet } from './goals.js';
+import * as goals from './goals.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow, trailerButton } from './ui.js';
 
 
@@ -58,11 +60,11 @@ function route() {
   const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
   const name = parts[0] || 'home';
-  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats', bingo: 'home', crowd: 'stats', eps: '', people: 'stats', quiz: 'home', blur: 'home', showdown: 'home', degrees: 'home', personality: 'stats', advent: 'home', fun: 'home', layout: 'home' }[name] ?? name;
+  const navName = { films: 'library', watchlist: 'library', favs: 'library', list: 'library', review: 'stats', browse: 'search', movie: '', show: '', person: '', collection: '', theme: '', foryou: 'home', together: 'home', join: 'settings', recs: 'home', calendar: 'home', tonight: 'home', rewatch: 'home', rank: 'home', recap: 'stats', order: 'library', badge: 'badges', history: 'settings', check: 'settings', wrapped: 'stats', map: 'stats', bingo: 'home', crowd: 'stats', eps: '', people: 'stats', quiz: 'home', blur: 'home', showdown: 'home', degrees: 'home', personality: 'stats', advent: 'home', fun: 'home', layout: 'home', goals: 'stats' }[name] ?? name;
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navName));
   if (modal.open) modal.close();
   const restoreScroll = nav.beforeRoute(name);
-  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView, bingo: bingo.bingoView, crowd: crowd.crowdView, eps: epmap.epMapView, people: milestones.peopleView, quiz: quiz.quizView, blur: blur.blurView, showdown: showdown.showdownView, degrees: degrees.degreesView, personality: personality.personalityView, advent: xmas.adventView, fun: fun.funView, layout: homeLayout.layoutView };
+  const views = { home, search, movie, show, diary, library, watchlist: (v, _, p) => library(v, 'watchlist', p), films: (v, _, p) => library(v, 'films', p), shows: (v, _, p) => library(v, 'shows', p), favs: (v, _, p) => library(v, 'favs', p), stats: statsView, review, settings, browse: browseUi.browse, person: browseUi.personView, collection: browseUi.collectionView, theme: themes.themeView, list: lists.listView, badges: badges.badgesView, badge: badgeDetail.badgeView, foryou: people.forYouView, together: partner.togetherView, join: partner.joinView, recs: recs.recsView, calendar: recs.calendarView, tonight: tonight.tonightView, rewatch: tonight.rewatchView, rank: rank.rankView, recap: recap.recapView, order: order.orderView, history: historyPage.historyView, check: checker.checkView, wrapped: wrapped.wrappedView, map: worldmap.mapView, bingo: bingo.bingoView, crowd: crowd.crowdView, eps: epmap.epMapView, people: milestones.peopleView, quiz: quiz.quizView, blur: blur.blurView, showdown: showdown.showdownView, degrees: degrees.degreesView, personality: personality.personalityView, advent: xmas.adventView, fun: fun.funView, layout: homeLayout.layoutView, goals: goals.goalsView };
   const view = views[name] || home;
   if (current) current.dead = true; // views still loading check this and stop
   current = { name, refresh: null };
@@ -1397,85 +1399,6 @@ function contextPanel(r) {
     </div>
     ${c.people.length ? `<h3>Watched with</h3>${rankBars(c.people, { label: (x) => x.label, value: (x) => x.titles, detail })}` : ''}
   </section>`;
-}
-
-// ---- Goals -------------------------------------------------------------------
-
-function goalRows(g, { compact = false } = {}) {
-  return g.rows.map((x) => {
-    const pace = g.frac > 0 && g.frac < 1 && !x.reached ? (x.ahead > 0 ? `${x.ahead.toLocaleString()} ahead of pace` : x.ahead < 0 ? `${(-x.ahead).toLocaleString()} behind pace` : 'right on pace') : '';
-    return `<div class="goal">
-      <div class="progress-top"><span><b>${x.done.toLocaleString()}</b> of ${x.target.toLocaleString()} ${x.what}${x.reached ? ' 🎉' : ''}</span><span class="muted small">${Math.round(x.pct * 100)}%</span></div>
-      <span class="bar big goal-bar"><i style="width:${Math.round(x.pct * 100)}%"></i>${g.frac > 0 && g.frac < 1 ? `<b class="pace" style="left:${Math.round(g.frac * 100)}%" title="Where you'd be on an even pace"></b>` : ''}</span>
-      ${compact ? '' : `<p class="muted small">${[pace, x.perWeek && !x.reached ? `${x.perWeek < 10 ? x.perWeek.toFixed(1).replace(/\.0$/, '') : Math.round(x.perWeek)} a week to make it` : ''].filter(Boolean).join(' · ')}</p>`}
-    </div>`;
-  }).join('');
-}
-
-// From 1 December, next year's goals can be set ahead of time. They sit in
-// the same per-year store, so on 1 January they simply become this year's.
-function nextGoalYear(today = new Date()) {
-  return today.getMonth() === 11 ? String(today.getFullYear() + 1) : null;
-}
-
-function goalYearToSet() {
-  return nextGoalYear() || String(new Date().getFullYear());
-}
-
-function goalSummary(g) {
-  return [g.titles ? `${plural(g.titles, 'title')} finished` : '', g.films ? plural(g.films, 'film') : '', g.episodes ? plural(g.episodes, 'episode') : '', g.hours ? plural(g.hours, 'hour') : ''].filter(Boolean).join(' · ');
-}
-
-// The "next year" part of the goals panel, shown in December under this year's goals.
-function nextGoalPart(year) {
-  const ny = nextGoalYear();
-  if (!ny || String(Number(year) + 1) !== ny) return '';
-  const g = db.getGoal(ny);
-  return g
-    ? `<div class="goal-next"><div class="section-head"><h3>${ny} goals</h3><button type="button" class="link" data-goal="${ny}">Edit</button></div><p class="small"><b>${goalSummary(g)}</b></p><p class="muted small">Ready to go. Counting starts on 1 January.</p></div>`
-    : `<div class="goal-next"><h3>${ny} goals</h3><p class="muted small">Get next year ready now. Counting starts on 1 January.</p><button type="button" class="btn small" data-goal="${ny}">Set your ${ny} goals</button></div>`;
-}
-
-function goalPanel(year, { compact = false } = {}) {
-  const g = stats.goalProgress(year);
-  const next = nextGoalPart(year);
-  if (!g) {
-    if (compact) return next && db.getGoal(nextGoalYear()) ? `<section class="panel goals">${next}</section>` : '';
-    return `<section class="panel goals"><h2>${year} goals</h2><p class="muted small">Set a target for ${year}, like 100 titles finished, and watch the bar fill up as you log.</p><button type="button" class="btn" data-goal="${year}">Set a ${year} goal</button>${next}</section>`;
-  }
-  return `<section class="panel goals"><div class="section-head"><h2>${year} goals</h2><button type="button" class="link" data-goal="${year}">Edit</button></div>${goalRows(g, { compact })}
-    ${compact ? '' : '<p class="muted small">Counts diary entries dated this year. A film counts once, a season once every episode is seen. The marker shows where an even pace would put you today.</p>'}${next}</section>`;
-}
-
-function bindGoals(root) {
-  root.querySelectorAll('[data-goal]').forEach((b) => (b.onclick = () => openGoal(b.dataset.goal)));
-}
-
-function openGoal(year) {
-  const g = db.getGoal(year) || {};
-  const last = db.getGoal(Number(year) - 1);
-  modal.innerHTML = `<form method="dialog" class="log-form">
-    <header><h2>${esc(year)} goals</h2><p class="muted">Fill in any you like. Leave the rest empty.</p></header>
-    <div class="ep-pick goal-pick">
-      <label>Titles finished <input type="number" name="titles" min="0" inputmode="numeric" value="${g.titles || ''}" placeholder="${last?.titles || 365}"></label>
-      <label>Films <input type="number" name="films" min="0" inputmode="numeric" value="${g.films || ''}" placeholder="${last?.films || 100}"></label>
-      ${g.episodes ? `<label>Episodes <input type="number" name="episodes" min="0" inputmode="numeric" value="${g.episodes}"></label>` : ''}
-      ${g.hours ? `<label>Hours <input type="number" name="hours" min="0" inputmode="numeric" value="${g.hours}"></label>` : ''}
-    </div>
-    <p class="muted small">Titles finished counts films and seasons together. A film counts once a year, even if you watch it twice. A season counts when you've seen every episode, in the year of its last episode. Only diary entries dated ${esc(year)} count.</p>
-    ${g.episodes || g.hours ? '<p class="muted small">Episodes and hours goals are no longer offered. Empty the box to remove yours.</p>' : ''}
-    <footer><span class="spacer"></span><button type="button" class="btn" id="cancel">Cancel</button><button type="submit" class="btn primary">Save</button></footer>
-  </form>`;
-  const form = modal.querySelector('form');
-  modal.querySelector('#cancel').onclick = () => modal.close();
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const fd = new FormData(form);
-    db.setGoal(year, { titles: fd.get('titles'), films: fd.get('films'), episodes: fd.get('episodes'), hours: fd.get('hours') });
-    modal.close();
-    toast(db.getGoal(year) ? `${year} goal saved. Go get it!` : 'Goal cleared');
-  });
-  modal.showModal();
 }
 
 // ---- Year in review ----------------------------------------------------------

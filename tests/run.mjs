@@ -847,6 +847,36 @@ await test('a shared goal counts titles finished together', async () => {
   await a.close();
 });
 
+await test('goals page tracks each goal and shows to finish', async () => {
+  const log = sampleLog();
+  log.goals[YEAR] = { titles: 50, films: 10, episodes: 0, hours: 0, updatedAt: new Date().toISOString() };
+  const a = await open({ log, now: new Date(Number(YEAR), 5, 15, 12) });
+  await go(a.page, '#/stats');
+  await a.page.click(`a[href="#/goals/${YEAR}"]`);
+  await a.page.waitForTimeout(300);
+  let t = await text(a.page);
+  assert(new RegExp(`${YEAR} goals`).test(t) && /Titles finished/.test(t) && /days left/.test(t) && /pace/i.test(t), `goals page: ${t.slice(0, 600)}`);
+  assert(await a.page.$('[data-goal-card="titles"] .month-chart'), 'month chart');
+  // Add a show to finish.
+  await a.page.click('#addShow');
+  const btn = await a.page.$('dialog [data-add]');
+  assert(btn, 'a show to pick');
+  const key = await btn.getAttribute('data-add');
+  await btn.click();
+  await a.page.waitForTimeout(300);
+  t = await text(a.page);
+  assert(/Shows to finish/.test(t) && /to go|Finished/.test(t), `show goal: ${t.slice(0, 900)}`);
+  if (process.env.SHOT) await a.page.screenshot({ path: process.env.SHOT, fullPage: true });
+  await waitCloud(a.gh, 'reel-log.json', (j) => j.goals?.[YEAR]?.shows?.includes(key) && j.goals?.[YEAR]?.titles === 50);
+  // Editing the numbers keeps the show.
+  await a.page.click(`button[data-goal="${YEAR}"]`);
+  await a.page.fill('dialog input[name="titles"]', '60');
+  await a.page.click('dialog button[type="submit"]');
+  await waitCloud(a.gh, 'reel-log.json', (j) => j.goals?.[YEAR]?.shows?.includes(key) && j.goals?.[YEAR]?.titles === 60);
+  noErrors(a.errors, 'goals page');
+  await a.close();
+});
+
 await test('hand-picked lists never put a film in two lists', async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-lists.mjs')], { cwd: ROOT, stdio: 'pipe' });
