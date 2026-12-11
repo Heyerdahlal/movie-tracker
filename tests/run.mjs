@@ -805,6 +805,48 @@ await test('person pages include documentaries about the person, not talk shows 
   noErrors(a.errors, 'person docs');
 });
 
+await test('goals count titles finished, matching the Full Calendar badge', async () => {
+  const log = sampleLog();
+  log.goals[YEAR] = { films: 0, episodes: 40, hours: 0, updatedAt: new Date().toISOString() };
+  const a = await open({ log });
+  await go(a.page, '#/stats');
+  // An old episodes goal still shows and can be removed; no hours box is offered.
+  await a.page.click(`button[data-goal="${YEAR}"]`);
+  assert(await a.page.$('dialog input[name="episodes"]'), 'old episodes goal is still editable');
+  assert(!(await a.page.$('dialog input[name="hours"]')), 'no hours box');
+  await a.page.fill('dialog input[name="titles"]', '365');
+  await a.page.fill('dialog input[name="episodes"]', '');
+  await a.page.click('dialog button[type="submit"]');
+  await a.page.waitForTimeout(300);
+  const r = await a.page.evaluate(async (y) => {
+    const stats = await import('/js/stats.js');
+    const g = stats.goalProgress(y);
+    return { rows: g.rows.map((x) => [x.what, x.done, x.target]), finished: (stats.finishedByYear().get(y) || []).length };
+  }, YEAR);
+  assert(r.rows.length === 1 && r.rows[0][0] === 'titles finished' && r.rows[0][2] === 365, JSON.stringify(r));
+  assert(r.rows[0][1] === r.finished && r.finished > 0, `goal counts the same as the badge: ${JSON.stringify(r)}`);
+  const t = await text(a.page);
+  assert(new RegExp(`of 365 titles finished`).test(t), t.slice(0, 400));
+  await waitCloud(a.gh, 'reel-log.json', (j) => j.goals?.[YEAR]?.titles === 365 && !j.goals?.[YEAR]?.episodes);
+  noErrors(a.errors, 'titles goal');
+  await a.close();
+});
+
+await test('a shared goal counts titles finished together', async () => {
+  const a = await open({ partner: true });
+  await a.page.waitForTimeout(800);
+  await go(a.page, '#/together/stats');
+  await a.page.click('#cGoalSet');
+  assert(!(await a.page.$('dialog input[name="episodes"]')), 'no episodes box for a new goal');
+  await a.page.fill('dialog input[name="titles"]', '50');
+  await a.page.click('dialog button[type="submit"]');
+  await a.page.waitForTimeout(300);
+  const t = await text(a.page);
+  assert(/\/ 50 titles finished together/.test(t), t.slice(0, 600));
+  noErrors(a.errors, 'shared titles goal');
+  await a.close();
+});
+
 await test('hand-picked lists never put a film in two lists', async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-lists.mjs')], { cwd: ROOT, stdio: 'pipe' });

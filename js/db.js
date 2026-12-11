@@ -57,7 +57,9 @@
 //                  items: { [key]: { on, at } } } }   tags and custom lists.
 //                Each item merges on its own, so adding a title to a list on
 //                two devices keeps both.
-//   goals:       { [year]: { films, episodes, hours, updatedAt } }
+//   goals:       { [year]: { titles, films, episodes, hours, updatedAt } }
+//                titles = films and seasons finished. Episodes and hours are
+//                no longer offered but kept if saved earlier.
 //   collections: { [id]: { id, type, ref, role, name, addedAt, updatedAt,
 //                  removed } }  franchises, people and top lists being tracked.
 //   movies[id].partial  a quick copy saved from a browse list; the full
@@ -756,12 +758,12 @@ export function listsFor(key) {
 
 export function getGoal(year) {
   const g = state.goals?.[String(year)];
-  return g && (g.films || g.episodes || g.hours) ? g : null;
+  return g && (g.titles || g.films || g.episodes || g.hours) ? g : null;
 }
 
-export function setGoal(year, { films = 0, episodes = 0, hours = 0 }) {
+export function setGoal(year, { titles = 0, films = 0, episodes = 0, hours = 0 }) {
   const n = (v) => Math.max(0, Math.round(Number(v) || 0));
-  state.goals[String(year)] = { films: n(films), episodes: n(episodes), hours: n(hours), updatedAt: new Date().toISOString() };
+  state.goals[String(year)] = { titles: n(titles), films: n(films), episodes: n(episodes), hours: n(hours), updatedAt: new Date().toISOString() };
   save();
 }
 
@@ -914,7 +916,7 @@ export function restoreTo(old) {
     }
     return out;
   };
-  next.goals = restamp('goals', () => ({ films: 0, episodes: 0, hours: 0 }));
+  next.goals = restamp('goals', () => ({ titles: 0, films: 0, episodes: 0, hours: 0 }));
   next.collections = restamp('collections', (c) => ({ ...c, removed: true }));
   next.duels = restamp('duels');
   next.hidden = restamp('hidden');

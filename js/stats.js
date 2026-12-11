@@ -257,28 +257,75 @@ export function compute(period = 'all', today = new Date()) {
   };
 }
 
+// Titles finished, by calendar year: each film with a dated watch that year
+// (once per year, however often it was seen), plus each season finished that
+// year. A season counts in the year of the latest diary date among its
+// episodes, once every episode of a fully aired season is seen. The "Full
+// Calendar" badge and the "titles finished" goal both count from this, so the
+// two numbers always agree.
+// Returns Map year -> [{ key, date, season? }].
+export function finishedByYear() {
+  const s = db.getState();
+  const out = new Map();
+  const add = (y, item) => { if (!out.has(y)) out.set(y, []); out.get(y).push(item); };
+  const filmYears = new Map(); // "id@year" -> latest date that year
+  for (const w of s.watches) {
+    if (!w.date || db.isTv(w.movieId)) continue;
+    const k = `${w.movieId}@${w.date.slice(0, 4)}`;
+    if (w.date > (filmYears.get(k) || '')) filmYears.set(k, w.date);
+  }
+  for (const [k, d] of filmYears) add(k.slice(-4), { key: k.slice(0, -5), date: d });
+  const lastDate = new Map(); // "show|season" -> latest dated watch
+  for (const w of s.watches) {
+    if (!w.date || w.kind !== 'tv') continue;
+    const k = `${w.movieId}|${Number(w.season)}`;
+    if (w.date > (lastDate.get(k) || '')) lastDate.set(k, w.date);
+  }
+  for (const key of db.showIds()) {
+    const m = s.movies[key];
+    if (!m) continue;
+    const seen = db.seenEpisodes(key);
+    for (const sn of m.seasons || []) {
+      const n = sn.n, eps = sn.episodes || 0, d = lastDate.get(`${key}|${n}`);
+      if (!n || !eps || !d || db.airedCount(m, n) < eps) continue;
+      const set = seen.get(n) || new Set();
+      let all = true;
+      for (let i = 1; i <= eps && all; i++) all = set.has(i);
+      if (all) add(d.slice(0, 4), { key, season: n, date: d });
+    }
+  }
+  return out;
+}
+
 // Progress toward a year's goals: dated diary entries only, since things marked
 // seen with no date weren't necessarily watched that year.
+// The goals are about finishing things: titles finished (films and seasons
+// together) and films. Episodes and hours goals are no longer offered, but one
+// saved earlier still shows until it is cleared.
 export function goalProgress(year, today = new Date()) {
   const goal = db.getGoal(year);
   if (!goal) return null;
-  const r = compute(String(year), today);
   const y = Number(year);
+  const done = finishedByYear().get(String(year)) || [];
+  const films = done.filter((x) => !x.season).length;
+  const needsTotals = goal.episodes || goal.hours;
+  const r = needsTotals ? compute(String(year), today) : null;
   const start = new Date(y, 0, 1), end = new Date(y + 1, 0, 1);
   const frac = today < start ? 0 : today >= end ? 1 : (today - start) / (end - start);
   const weeksLeft = Math.max(0, (end - today) / (7 * 864e5));
-  const row = (target, done, what) => {
+  const row = (target, n, what) => {
     if (!target) return null;
     const expected = target * frac;
-    return { what, target, done, pct: Math.min(1, done / target), expected, ahead: Math.round(done - expected), perWeek: weeksLeft > 0.5 ? Math.max(0, (target - done) / weeksLeft) : null, reached: done >= target };
+    return { what, target, done: n, pct: Math.min(1, n / target), expected, ahead: Math.round(n - expected), perWeek: weeksLeft > 0.5 ? Math.max(0, (target - n) / weeksLeft) : null, reached: n >= target };
   };
   return {
     year: String(year),
     frac,
     rows: [
-      row(goal.films, r.totals.movieViews, 'films'),
-      row(goal.episodes, r.totals.episodes, 'episodes'),
-      row(goal.hours, Math.floor(r.totals.minutes / 60), 'hours'),
+      row(goal.titles, done.length, 'titles finished'),
+      row(goal.films, films, 'films'),
+      row(goal.episodes, r?.totals.episodes, 'episodes'),
+      row(goal.hours, r ? Math.floor(r.totals.minutes / 60) : 0, 'hours'),
     ].filter(Boolean),
   };
 }
