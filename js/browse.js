@@ -402,6 +402,9 @@ const collTotal = (id) => collCache(id)?.keys?.length || 0;
 
 const SELF = /\b(self|himself|herself|themselves|narrator \(voice\)|host)\b/i;
 const HOSTING = /\b(host|co-host|presenter|narrator)\b/i;
+// Recordings of a show rather than films about the person: "Live at Wembley",
+// "The Monster Ball Tour", "MTV Unplugged", "Backyard Sessions".
+const CONCERT = /\b(live|concerts?|tour|unplugged|sessions?|storytellers|tiny desk|festival|coachella|glastonbury|rock in rio|lollapalooza|austin city limits|residency|las vegas|madison square|wembley|arena|stadium|bowl|amphitheat(?:re|er))\b/i;
 const EVENT = /\b(awards?|oscars|grammys?|emmys?|golden globes|tribute|telethon|special|roast|in memoriam|ceremony|gala|kennedy center|super bowl|halftime|pageant)\b/i;
 const NAME_SKIP = new Set(['the', 'and', 'jr', 'sr', 'von', 'van', 'der', 'de', 'la', 'le', 'del', 'da', 'di', 'mc']);
 // Name parts worth looking for in a title: "Lady Gaga" -> lady, gaga.
@@ -421,7 +424,7 @@ export function aboutThem(c, name, kind = 'movie') {
   const self = SELF.test(ch) || (!ch && (c.genreIds.includes(99) || c.genreIds.includes(10402)));
   if (!self || HOSTING.test(ch)) return false;
   if (!c.genreIds.includes(99) && !c.genreIds.includes(10402)) return false;
-  if (EVENT.test(c.title || '')) return false;
+  if (EVENT.test(c.title || '') || CONCERT.test(c.title || '')) return false;
   const named = inTitle(c.title, name);
   if (kind === 'tv') return named;
   return named || (c.order === 0 && !c.genreIds.includes(10770));
