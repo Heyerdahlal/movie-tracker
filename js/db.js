@@ -59,7 +59,8 @@
 //                two devices keeps both.
 //   goals:       { [year]: { titles, films, episodes, hours, updatedAt } }
 //                titles = films and seasons finished. Episodes and hours are
-//                no longer offered but kept if saved earlier.
+//                no longer offered but kept if saved earlier. shows = show
+//                keys to finish that year (optional).
 //   collections: { [id]: { id, type, ref, role, name, addedAt, updatedAt,
 //                  removed } }  franchises, people and top lists being tracked.
 //   movies[id].partial  a quick copy saved from a browse list; the full
@@ -758,12 +759,17 @@ export function listsFor(key) {
 
 export function getGoal(year) {
   const g = state.goals?.[String(year)];
-  return g && (g.titles || g.films || g.episodes || g.hours) ? g : null;
+  return g && (g.titles || g.films || g.episodes || g.hours || g.shows?.length) ? g : null;
 }
 
-export function setGoal(year, { titles = 0, films = 0, episodes = 0, hours = 0 }) {
+// Fields left out keep what was saved before (so editing the numbers keeps the
+// shows to finish, and the other way round).
+export function setGoal(year, patch) {
   const n = (v) => Math.max(0, Math.round(Number(v) || 0));
-  state.goals[String(year)] = { titles: n(titles), films: n(films), episodes: n(episodes), hours: n(hours), updatedAt: new Date().toISOString() };
+  const old = state.goals[String(year)] || {};
+  const v = (k) => n(k in patch ? patch[k] : old[k]);
+  const shows = [...new Set(('shows' in patch ? patch.shows : old.shows) || [])].map(String);
+  state.goals[String(year)] = { titles: v('titles'), films: v('films'), episodes: v('episodes'), hours: v('hours'), ...(shows.length ? { shows } : {}), updatedAt: new Date().toISOString() };
   save();
 }
 

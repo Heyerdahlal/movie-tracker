@@ -1060,3 +1060,35 @@ body.festive::before {
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .spot-form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
 .spot-form select { max-width: 60vw; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px; font: inherit; }
+
+/* Goals page */
+.goal-link { display: block; color: inherit; text-decoration: none; }
+.goals h2 a { color: inherit; }
+.goal-clock { grid-template-columns: repeat(3, 1fr); margin-bottom: 16px; }
+.goal-card { margin-bottom: 16px; }
+.goal-card h2 { margin: 0 0 6px; }
+.goal-big { display: flex; align-items: baseline; gap: 8px; }
+.goal-big b { font-size: 2.4rem; line-height: 1; }
+.goal-big span { color: var(--muted); }
+.goal-big em { margin-left: auto; font-style: normal; font-size: 1.4rem; font-weight: 700; color: var(--accent); }
+.goal-card .good, .goal-show .good { color: var(--good); }
+.goal-facts { margin: 12px 0; }
+.goal-facts .tile { padding: 10px 12px; }
+.goal-facts .tile b { font-size: 1.2rem; }
+.goal-facts .tile span { font-size: 0.8rem; color: var(--muted); }
+.month-chart { position: relative; display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; height: 120px; align-items: end; margin-top: 8px; padding-bottom: 18px; }
+.month-chart .mc-col { position: relative; height: 100%; display: flex; align-items: flex-end; }
+.month-chart .mc-col i { display: block; width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 0; }
+.month-chart .mc-col.later i { opacity: 0.35; }
+.month-chart .mc-col b { position: absolute; bottom: 2px; left: 0; right: 0; text-align: center; font-size: 0.7rem; color: var(--text); }
+.month-chart .mc-col small { position: absolute; bottom: -18px; left: 0; right: 0; text-align: center; font-size: 0.65rem; color: var(--muted); }
+.month-chart .pace-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--muted); pointer-events: none; z-index: 1; }
+.goal-shows, .goal-show-pick { list-style: none; padding: 0; margin: 0; }
+.goal-show { display: grid; grid-template-columns: 48px 1fr auto; gap: 10px; align-items: center; padding: 8px 0; }
+.goal-show + .goal-show { border-top: 1px solid var(--line); }
+.goal-show .poster.thumb, .goal-show-pick .poster.thumb { width: 48px; }
+.goal-show-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.goal-show-pick { max-height: 55vh; overflow-y: auto; margin: 8px 0; }
+.goal-show-pick button { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 6px 0; color: var(--text); cursor: pointer; }
+.goal-show-pick button span { display: flex; flex-direction: column; }
+#gsFilter { width: 100%; }
