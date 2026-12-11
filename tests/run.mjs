@@ -774,6 +774,35 @@ await test('a shared goal for next year can be set in December', async () => {
   await a.close();
 });
 
+await test('person pages include documentaries about the person, not talk shows or award shows', async () => {
+  const a = await open();
+  const r = await a.page.evaluate(async () => {
+    const b = await import('/js/browse.js');
+    const m = (id, title, character, genreIds, order, votes = 500) => ({ kind: 'movie', id, title, character, genreIds, order, votes, releaseDate: '2017-09-22', job: '' });
+    const t = (id, title, character, genreIds) => ({ kind: 'tv', id, title, character, genreIds, order: 0, votes: 100, releaseDate: '2015-01-01', job: '' });
+    const p = { name: 'Lady Gaga', movieCrew: [], tvCrew: [],
+      movieCast: [
+        m(1, 'A Star Is Born', 'Ally', [18, 10402], 0),
+        m(2, 'Gaga: Five Foot Two', 'Self', [99, 10402], 0),
+        m(3, 'Something Beautiful', 'Herself', [10402], 0),
+        m(4, 'The 89th Academy Awards', 'Self', [10770], 3),
+        m(5, 'Music Legends Talk', 'Self', [99], 12),
+        m(6, 'Grammys Tribute to Gaga', 'Self', [10402, 99], 0),
+        m(7, 'Gaga Night Live', 'Self - Host', [99], 0),
+        m(8, 'Rock Doc', 'Herself (archive footage)', [99], 0),
+      ],
+      tvCast: [t(10, 'The Late Show', 'Self', [10767]), t(11, 'Gaga: Chromatica Diaries', 'Self', [99]), t(12, 'Pop Stars Uncovered', 'Self', [99])],
+    };
+    p.movieCast.push(m(9, 'Lady Gaga: Brand New Concert Film', 'Self', [10402], 0, 4), m(13, 'Tiny Indie', 'Waitress', [18], 5, 4));
+    const films = b.personList(p, 'acting', 'movie').all;
+    return { major: b.major(films).map((x) => x.id).sort((x, y) => x - y), movie: films.map((x) => x.id).sort((x, y) => x - y).filter((x) => x < 9), tv: b.personList(p, 'acting', 'tv').all.map((x) => x.id) };
+  });
+  assert(r.movie.join(',') === '1,2,3,8', `films: ${r.movie}`);
+  assert(r.tv.join(',') === '11', `shows: ${r.tv}`);
+  assert(r.major.join(',') === '1,2,3,8,9', `well-known: ${r.major}`); // a new film about her shows despite few votes; a tiny role does not
+  noErrors(a.errors, 'person docs');
+});
+
 await test('hand-picked lists never put a film in two lists', async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-lists.mjs')], { cwd: ROOT, stdio: 'pipe' });

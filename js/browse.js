@@ -400,16 +400,42 @@ export function collCache(id) {
 export function setCollCache(id, v) { try { localStorage.setItem(`coll:${id}`, JSON.stringify({ ...v, at: Date.now() })); } catch {} }
 const collTotal = (id) => collCache(id)?.keys?.length || 0;
 
+const SELF = /\b(self|himself|herself|themselves|narrator \(voice\)|host)\b/i;
+const HOSTING = /\b(host|co-host|presenter|narrator)\b/i;
+const EVENT = /\b(awards?|oscars|grammys?|emmys?|golden globes|tribute|telethon|special|roast|in memoriam|ceremony|gala|kennedy center|super bowl|halftime|pageant)\b/i;
+const NAME_SKIP = new Set(['the', 'and', 'jr', 'sr', 'von', 'van', 'der', 'de', 'la', 'le', 'del', 'da', 'di', 'mc']);
+// Name parts worth looking for in a title: "Lady Gaga" -> lady, gaga.
+const nameParts = (name) => String(name || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !NAME_SKIP.has(w));
+const inTitle = (title, name) => {
+  const words = new Set(String(title || '').toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  return nameParts(name).some((w) => words.has(w));
+};
+
+// A documentary or concert film that is about this person, where they appear
+// as themselves: "Gaga: Five Foot Two", "Miley Cyrus: Something Beautiful".
+// Their name is in the title, or (for films) they are billed first. Hosting,
+// award shows, tributes and one-off TV events stay out, and so do films where
+// they are one talking head among many.
+export function aboutThem(c, name, kind = 'movie') {
+  const ch = c.character || '';
+  const self = SELF.test(ch) || (!ch && (c.genreIds.includes(99) || c.genreIds.includes(10402)));
+  if (!self || HOSTING.test(ch)) return false;
+  if (!c.genreIds.includes(99) && !c.genreIds.includes(10402)) return false;
+  if (EVENT.test(c.title || '')) return false;
+  const named = inTitle(c.title, name);
+  if (kind === 'tv') return named;
+  return named || (c.order === 0 && !c.genreIds.includes(10770));
+}
+
 export function personList(p, role, kind) {
   const t = today();
   const crew = kind === 'movie' ? p.movieCrew : p.tvCrew;
   const cast = kind === 'movie' ? p.movieCast : p.tvCast;
-  const SELF = /\b(self|himself|herself|themselves|narrator \(voice\)|host)\b/i;
   const SKIP_TV = [10767, 10763, 10764]; // talk, news, reality
   let arr = role === 'directing'
     ? crew.filter((c) => c.job === 'Director' || (kind === 'tv' && c.job === 'Creator'))
     : role === 'writing' ? crew.filter((c) => c.department === 'Writing')
-    : cast.filter((c) => !SELF.test(c.character || '') && !c.genreIds.includes(99) && !(kind === 'tv' && c.genreIds.some((g) => SKIP_TV.includes(g))));
+    : cast.filter((c) => !(kind === 'tv' && c.genreIds.some((g) => SKIP_TV.includes(g)))).flatMap((c) => (aboutThem(c, p.name, kind) ? [{ ...c, about: true }] : !SELF.test(c.character || '') && !c.genreIds.includes(99) ? [c] : []));
   const seen = new Map();
   for (const c of arr) {
     const have = seen.get(c.id);
@@ -424,7 +450,8 @@ export function personList(p, role, kind) {
 
 // Titles most people would count, and could actually find to watch: enough
 // votes on TMDB, or ones you've seen. "Show all" on a person page lists the rest.
-export const major = (list) => list.filter((c) => c.votes >= 50 || isSeen(keyOf(c)));
+// A documentary about the person always shows, even a new one with few votes.
+export const major = (list) => list.filter((c) => c.votes >= 50 || c.about || isSeen(keyOf(c)));
 
 async function membersOf(c, { force = false } = {}) {
   const cached = collCache(c.id);
@@ -521,7 +548,7 @@ export function personView(view, id, params) {
       ${items.length ? seenGrid(items) : '<p class="muted">Nothing here.</p>'}
       ${lists[kind].upcoming.length ? `<section><h2>Coming up</h2><ul class="grid">${lists[kind].upcoming.slice(0, 12).map((x) => `<li><a href="${linkFor(keyOf(x))}">${poster(x.posterPath, x.title)}<span class="cell-meta small"><span class="cell-title">${esc(x.title)}</span><span class="muted">${x.releaseDate ? fmtDate(x.releaseDate) : 'No date yet'}</span></span></a></li>`).join('')}</ul></section>` : ''}
       ${p.biography ? `<details class="bio"><summary>Biography</summary><p class="overview-full">${esc(p.biography)}</p></details>` : ''}
-      <p class="muted small">Talk shows, documentaries and appearances as themselves are left out.</p>
+      <p class="muted small">Documentaries and concert films about ${esc(p.name)} are included. Talk shows, award shows and other appearances as themselves are left out.</p>
     </article>`;
     const tb = app.querySelector('#trackBtn');
     if (tb) tb.onclick = () => {
