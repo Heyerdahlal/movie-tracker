@@ -954,6 +954,38 @@ await test('goals page tracks each goal and shows to finish', async () => {
   await a.close();
 });
 
+await test('quick "Watched" on an episode asks rating, platform and company, starting from last time', async () => {
+  const a = await open({ partner: true, hash: '#/show/10' });
+  await a.page.waitForSelector('#nextBtn');
+  await a.page.click('#nextBtn');
+  await a.page.waitForSelector('dialog .quick-ep');
+  const svc = await a.page.inputValue('dialog input[name="service"]');
+  assert(svc === 'Netflix', `platform should start as last time, got "${svc}"`);
+  await a.page.click('dialog .quick-ep [data-star="8"]');
+  await a.page.click('dialog .quick-ep .chip-check:has-text("Anne")');
+  if (process.env.SHOT) await a.page.screenshot({ path: process.env.SHOT });
+  await a.page.click('#qeSave');
+  await a.page.waitForTimeout(200);
+  const w = await a.page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    return db.watchesFor('tv:10').find((x) => x.eps === '11');
+  });
+  assert(w, 'episode 11 in the diary');
+  assert(w.rating === 4 && w.service === 'Netflix' && w.with?.includes('Anne'), `details kept: ${JSON.stringify(w)}`);
+  // Cancel logs nothing.
+  await a.page.click('#nextBtn');
+  await a.page.waitForSelector('dialog .quick-ep');
+  await a.page.click('dialog #cancel');
+  const n = await a.page.evaluate(async () => (await import('/js/db.js')).watchesFor('tv:10').length);
+  assert(n === 3, `cancel should not log, have ${n}`);
+  // Home "Next up" opens the same sheet.
+  await go(a.page, '#/');
+  const b = await a.page.$('[data-next="tv:10"]');
+  if (b) { await b.click(); await a.page.waitForSelector('dialog .quick-ep'); await a.page.click('dialog #cancel'); }
+  noErrors(a.errors, 'quick episode');
+  await a.close();
+});
+
 await test('hand-picked lists never put a film in two lists', async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-lists.mjs')], { cwd: ROOT, stdio: 'pipe' });

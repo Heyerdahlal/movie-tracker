@@ -1096,3 +1096,7 @@ body.festive::before {
 .goal-show-pick button { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 6px 0; color: var(--text); cursor: pointer; }
 .goal-show-pick button span { display: flex; flex-direction: column; }
 #gsFilter { width: 100%; }
+
+/* Quick "Watched" sheet for the next episode */
+.quick-ep .qe-more summary { cursor: pointer; padding: 4px 0; }
+.quick-ep .qe-more[open] { display: flex; flex-direction: column; gap: 10px; }

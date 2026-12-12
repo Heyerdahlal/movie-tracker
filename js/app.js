@@ -98,14 +98,71 @@ function continueWatching() {
     .sort((a, b) => b.t.localeCompare(a.t));
 }
 
-// Log the next episode as watched today. Used on Home, in the Library and on the show page.
+// Log the next episode. Used on Home, in alerts, in the Library and on the show page.
+// Opens a short sheet so the rating, what it was watched on and who was there are
+// asked every time. Platform and company start as last time for this show, so the
+// usual case is still one more tap.
 function logNextEpisode(key) {
   const p = db.showProgress(key);
   if (!p.next) return;
-  const w = db.addEpisodeWatch({ showId: key, season: p.next.season, episodes: [p.next.episode], date: todayStr() });
-  const c = db.counts();
-  const after = db.showProgress(key);
-  toast(`${p.show.title} ${epLabel(p.next.season, String(p.next.episode))} logged · ${after.finished ? 'show finished! ' : ''}${plural(c.episodesSeen, 'episode')}`, () => db.deleteWatch(w.id));
+  openQuickEpisode(key, p);
+}
+
+// The details of the last dated entry for this show, to start the quick sheet from.
+function lastEpisodeContext(key) {
+  const last = db.watchesFor(key).find((w) => w.where || w.service || w.with?.length);
+  return last ? { where: last.where || '', service: last.service || '', with: last.with || [] } : null;
+}
+
+function openQuickEpisode(key, p) {
+  const m = p.show;
+  const { season, episode } = p.next;
+  const label = epLabel(season, String(episode));
+  const prev = lastEpisodeContext(key);
+  let rating = null;
+  modal.innerHTML = `
+    <form method="dialog" class="log-form quick-ep">
+      <header><h2>Watched ${esc(label)}</h2><p class="muted">${esc(m.title)}<span id="qeName"></span></p></header>
+      <div class="field"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
+      ${prev ? '<p class="muted small">Where and with whom are filled in as last time. Change them if tonight was different.</p>' : ''}
+      ${ctx.fields(prev, key)}
+      <details class="qe-more"><summary class="muted small">Not today, or add a note</summary>
+        <label>Date watched <input type="date" name="date" max="${todayStr()}" value="${todayStr()}"></label>
+        <label>Note <textarea name="note" rows="2" placeholder="Optional"></textarea></label>
+      </details>
+      <footer>
+        <button type="button" class="btn" id="cancel">Cancel</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn primary" id="qeSave">Log ${esc(label)}</button>
+      </footer>
+    </form>`;
+  const form = modal.querySelector('form');
+  const paintStars = () => {
+    const el = modal.querySelector('#logStars');
+    el.innerHTML = stars(rating, { interactive: true, size: 'lg' });
+    bindStars(el, () => rating, (r) => { rating = r; paintStars(); });
+  };
+  paintStars();
+  ctx.bind(form);
+  modal.querySelector('#clearRating').onclick = () => { rating = null; paintStars(); };
+  modal.querySelector('#cancel').onclick = () => modal.close();
+  // Episode name, if TMDB has it (cached after the first look).
+  tmdb.season(key, season).then((sd) => {
+    const name = sd?.episodes?.find((x) => x.n === episode)?.name;
+    const el = modal.querySelector('#qeName');
+    if (name && el && modal.open) el.textContent = ` · ${name}`;
+  }).catch(() => {});
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const date = form.elements.date.value || todayStr();
+    const w = db.addEpisodeWatch({ showId: key, season, episodes: [episode], date, rating: db.toStored(rating), note: form.elements.note.value, ...ctx.read(form) });
+    modal.close();
+    const c = db.counts();
+    const after = db.showProgress(key);
+    toast(`${m.title} ${label} logged${rating ? ` · ${fmtScore(rating)}/10` : ''} · ${after.finished ? 'show finished! ' : ''}${plural(c.episodesSeen, 'episode')}`, () => db.deleteWatch(w.id));
+  });
+  modal.showModal();
+  modal.querySelector('#qeSave').focus();
 }
 
 function continueCard({ key, p }) {
@@ -115,7 +172,7 @@ function continueCard({ key, p }) {
     <span class="mini-meta"><span class="cw-next">${epLabel(p.next.season, String(p.next.episode))} next</span>
       <span class="bar" aria-label="${p.done} of ${p.total} episodes"><i style="width:${p.total ? Math.round((100 * p.done) / p.total) : 0}%"></i></span>
       <span class="muted">${p.done}/${p.total}</span></span>
-    <button type="button" class="chip plus" data-next="${key}" aria-label="Watched ${esc(m.title)} ${epLabel(p.next.season, String(p.next.episode))} today">✓ Watched</button>
+    <button type="button" class="chip plus" data-next="${key}" aria-label="Log ${esc(m.title)} ${epLabel(p.next.season, String(p.next.episode))}">✓ Watched</button>
   </div>`;
 }
 
@@ -126,7 +183,7 @@ function alertCard(a) {
     <a href="${linkFor(a.key)}" class="alert-main">${poster(m.posterPath, m.title, 'w92', 'poster thumb')}
       <span><b>${esc(m.title)}</b><span class="alert-what">${what}</span><span class="muted small">${a.newSeason && a.count > db.airedCount(m, a.next.season) ? `${plural(a.count, 'episode')} to catch up · ` : a.newSeason ? `${plural(a.count, 'episode')} · ` : ''}latest ${fmtDate(a.aired)}</span></span></a>
     <span class="alert-actions">
-      <button type="button" class="chip plus" data-next="${a.key}" aria-label="Watched ${esc(m.title)} ${epLabel(a.next.season, String(a.next.episode))} today">+ ${epLabel(a.next.season, String(a.next.episode))}</button>
+      <button type="button" class="chip plus" data-next="${a.key}" aria-label="Log ${esc(m.title)} ${epLabel(a.next.season, String(a.next.episode))}">+ ${epLabel(a.next.season, String(a.next.episode))}</button>
       <button type="button" class="link small" data-dismiss="${a.key}" aria-label="Hide this alert">Not now</button>
     </span>
   </li>`;
@@ -681,7 +738,7 @@ function show(view, id, params) {
       </div>
       ${watchnote.panel(key)}
       ${lists.listChips(key)}
-      <p class="muted small">${p.next && !dropped ? `“Watched” puts the next episode in your diary for today. ` : ''}“Seen it all” counts every aired episode without a date.${p.started && !p.finished && !dropped ? ' “Stop watching” drops the show: it leaves Continue watching and alerts, and your episodes still count.' : ''}</p>`;
+      <p class="muted small">${p.next && !dropped ? `“Watched” puts the next episode in your diary, with a quick rating and where and with whom. ` : ''}“Seen it all” counts every aired episode without a date.${p.started && !p.finished && !dropped ? ' “Stop watching” drops the show: it leaves Continue watching and alerts, and your episodes still count.' : ''}</p>`;
     lists.bindListChips(box, key, keep);
     watchnote.bind(box, key, keep);
     favs.bind(box, key, keep);
