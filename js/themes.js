@@ -9,6 +9,7 @@
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as MW from './must-watch.js';
+import { TOP_THEMES, topItems, about as topAbout } from './top100.js';
 import { app, esc, toast, errorText } from './ui.js';
 import { matchStudios } from './studios.js';
 import { seenGrid, bindGrid, paintGrid, progressLine, personList, major, setCollCache, isSeen } from './browse.js';
@@ -114,15 +115,21 @@ export const THEMES = [
 
   // Awards and eras
   { id: 'best-picture', group: 'Awards and eras', emoji: '🏆', name: 'Best Picture winners since 1990', titles: [['Dances with Wolves', 1990], ['The Silence of the Lambs', 1991], ['Unforgiven', 1992], ["Schindler's List", 1993], ['Forrest Gump', 1994], ['Braveheart', 1995], ['The English Patient', 1996], ['Titanic', 1997], ['Shakespeare in Love', 1998], ['American Beauty', 1999], ['Gladiator', 2000], ['A Beautiful Mind', 2001], ['Chicago', 2002], ['The Lord of the Rings: The Return of the King', 2003], ['Million Dollar Baby', 2004], ['Crash', 2005], ['The Departed', 2006], ['No Country for Old Men', 2007], ['Slumdog Millionaire', 2008], ['The Hurt Locker', 2009], ["The King's Speech", 2010], ['The Artist', 2011], ['Argo', 2012], ['12 Years a Slave', 2013], ['Birdman', 2014], ['Spotlight', 2015], ['Moonlight', 2016], ['The Shape of Water', 2017], ['Green Book', 2018], ['Parasite', 2019], ['Nomadland', 2020], ['CODA', 2021], ['Everything Everywhere All at Once', 2022], ['Oppenheimer', 2023], ['Anora', 2024]] },
-  { id: '70s', group: 'Awards and eras', emoji: '🕺', name: 'Best of the 70s', q: { from: '1970-01-01', to: '1979-12-31' }, n: 50 },
-  { id: '80s', group: 'Awards and eras', emoji: '📼', name: 'Best of the 80s', q: { from: '1980-01-01', to: '1989-12-31' }, n: 50 },
-  { id: '90s', group: 'Awards and eras', emoji: '💿', name: 'Best of the 90s', q: { from: '1990-01-01', to: '1999-12-31' }, n: 50 },
+  // Most watched (by number of ratings). The best rated are in the Top 100 lists.
+  { id: '70s', group: 'Awards and eras', emoji: '🕺', name: 'Most watched of the 70s', q: { from: '1970-01-01', to: '1979-12-31' }, n: 50 },
+  { id: '80s', group: 'Awards and eras', emoji: '📼', name: 'Most watched of the 80s', q: { from: '1980-01-01', to: '1989-12-31' }, n: 50 },
+  { id: '90s', group: 'Awards and eras', emoji: '💿', name: 'Most watched of the 90s', q: { from: '1990-01-01', to: '1999-12-31' }, n: 50 },
   { id: 'golden-age', group: 'Awards and eras', emoji: '🎞️', name: 'Golden age classics', q: { to: '1959-12-31', minVotes: 300 }, n: 50 },
   { id: 'norwegian', group: 'Awards and eras', emoji: '🇳🇴', name: 'Norwegian favourites', q: { lang: 'no', minVotes: 30 }, n: 40 },
   { id: 'nordic-noir', group: 'Awards and eras', emoji: '❄️', name: 'Nordic noir', q: { lang: 'no|sv|da|fi|is', genre: '80|53', minVotes: 30 } },
+  // Top 100 lists (by genre, country, decade and year) live in top100.js and
+  // have their own page, #/top100.
+  ...TOP_THEMES,
 ];
 
-export const GROUPS = [...new Set(THEMES.map((t) => t.group))];
+// The themed collections suggested on the Collections tab (not the Top 100s).
+export const SUGGESTED = THEMES.filter((t) => !t.top);
+export const GROUPS = [...new Set(SUGGESTED.map((t) => t.group))];
 export const getTheme = (id) => THEMES.find((t) => t.id === id) || null;
 export const themeKind = (t) => t.kind || 'movie';
 
@@ -184,7 +191,9 @@ export async function themeItems(t) {
   const kind = themeKind(t);
   const n = t.n || 30;
   let items = [];
-  if (t.person) {
+  if (t.top) {
+    items = await topItems(t);
+  } else if (t.person) {
     const id = await lookup('person', t.person.name, tmdb.personId);
     if (!id) throw new Error(`Couldn't find ${t.person.name} on TMDB`);
     const p = await tmdb.person(id);
@@ -217,7 +226,7 @@ export async function themeItems(t) {
     }
   }
   const have = new Set();
-  items = items.filter((x) => (have.has(keyOf(x)) ? false : have.add(keyOf(x)))).slice(0, t.titles || t.person ? undefined : n);
+  items = items.filter((x) => (have.has(keyOf(x)) ? false : have.add(keyOf(x)))).slice(0, t.titles || t.person || t.top ? undefined : n);
   built.set(t.id, items);
   return items;
 }
@@ -236,8 +245,12 @@ export function themeView(view, id) {
   const cid = db.collectionId('theme', t.id);
   const what = themeKind(t) === 'tv' ? 'shows' : themeKind(t) === 'both' ? 'titles' : 'films';
   let items = null, err = null;
+  // "Not seen yet" keeps what was unseen when it was picked, so a title you
+  // tap Seen on stays put (ticked) instead of jumping out from under you.
+  let show = 'all', frozen = null;
+  const shown = () => frozen || items;
   const render = () => {
-    const head = `<p class="small"><a href="#/library/collections">← Collections</a></p>
+    const head = `<p class="small">${t.top ? '<a href="#/top100">← Top 100 lists</a>' : '<a href="#/library/collections">← Collections</a>'}</p>
       <div class="theme-head"><span class="theme-emoji" aria-hidden="true">${t.emoji}</span><div><h1>${esc(t.name)}</h1>
       <p class="muted small">${esc(t.group)}${t.blurb ? ` · ${esc(t.blurb)}` : ''}${items ? ` · ${items.length} ${what}` : ''}</p></div></div>`;
     if (err) { app.innerHTML = head + errorText(err); return; }
@@ -246,8 +259,10 @@ export function themeView(view, id) {
       <section class="panel">${progressLine(items, what)}
         <div class="row"><button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button></div></section>
       ${studioLink(t)}
-      ${items.length ? seenGrid(items) : '<p class="muted">Nothing found for this one.</p>'}
-      <p class="muted small">${t.titles ? 'A hand-picked list, matched on TMDB.' : t.person ? (t.complete ? `Films, series and mini-series based on ${esc(t.person.name)}'s work that are well known enough to find. Fan shorts and one-off episode credits are left out.` : `${esc(t.person.name)}'s well-known films on TMDB.`) : 'Picked from TMDB: the best-known titles that match.'} Tap <b>Seen</b> on everything you've watched.</p>`;
+      ${t.top && items.length ? `<div class="filter-row" role="group" aria-label="Show">${[['all', 'All'], ['unseen', 'Not seen yet']].map(([v, l]) => `<button type="button" class="chip ${show === v ? 'sel' : ''}" data-show="${v}" aria-pressed="${show === v}">${l}</button>`).join('')}</div>` : ''}
+      ${items.length ? (shown().length ? seenGrid(shown(), { ranked: !!t.top }) : '<p class="muted">You\'ve seen every one of them. 🎉</p>') : '<p class="muted">Nothing found for this one.</p>'}
+      <p class="muted small">${t.top ? esc(topAbout(t)) : t.titles ? 'A hand-picked list, matched on TMDB.' : t.person ? (t.complete ? `Films, series and mini-series based on ${esc(t.person.name)}'s work that are well known enough to find. Fan shorts and one-off episode credits are left out.` : `${esc(t.person.name)}'s well-known films on TMDB.`) : 'Picked from TMDB: the best-known titles that match.'} Tap <b>Seen</b> on everything you've watched.</p>`;
+    app.querySelectorAll('[data-show]').forEach((b) => (b.onclick = () => { show = b.dataset.show; frozen = show === 'unseen' ? items.filter((x) => !isSeen(keyOf(x))) : null; render(); }));
     app.querySelector('#trackBtn').onclick = () => {
       if (db.isTracked(cid)) db.untrack(cid); else { db.track({ type: 'theme', ref: t.id, name: t.name }); toast(`Tracking ${t.name}`); }
     };
