@@ -108,6 +108,21 @@ export function tmdbAnswer(url) {
     const own = Array.from({ length: 6 }, (_, i) => tmdbItem(60000 + seed * 10 + i, `Pick ${seed}-${i}`, 2015, { vote_count: 3000 }));
     return { results: [...old, ...fresh, ...own], total_pages: 1 };
   }
+  if (/^\/discover\/(movie|tv)$/.test(p) && u.searchParams.get('sort_by') === 'vote_average.desc') {
+    // Top 100 lists: 7 pages of 20, best average first. The very first title
+    // has a perfect-looking average from barely enough votes, so the weighted
+    // ranking should drop it below the second, rated by 50,000 people.
+    const tv = p.endsWith('/tv');
+    const floor = Number(u.searchParams.get('vote_count.gte') || 0);
+    const page = Number(u.searchParams.get('page') || 1);
+    const base = 90000 + (tv ? 5000 : 0) + (Number(u.searchParams.get('with_genres')?.split('|')[0]) || Number(u.searchParams.get('primary_release_year')) || 0) * 7;
+    const results = Array.from({ length: 20 }, (_, i) => {
+      const n = (page - 1) * 20 + i;
+      const m = tmdbItem(base + n * 1000 + 1, `Top pick ${n + 1}`, 2000 + (n % 20), { vote_average: n === 0 ? 9.6 : 9.2 - n * 0.02, vote_count: n === 0 ? floor : 50000 - n * 100 });
+      return tv ? { ...m, name: m.title, first_air_date: m.release_date, media_type: 'tv' } : m;
+    });
+    return { results, total_pages: 7, page };
+  }
   const known = sampleLog().movies;
   if (/^\/movie\/\d+$/.test(p)) {
     const id = Number(p.split('/')[2]);

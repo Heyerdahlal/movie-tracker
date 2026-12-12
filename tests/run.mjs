@@ -103,7 +103,7 @@ await test('every page opens without errors', async () => {
     '#/stats', `#/stats?p=${YEAR}`, `#/review/${YEAR}`, '#/recap', '#/badges', '#/settings', '#/movie/1', '#/show/10', '#/browse', '#/foryou', '#/recs',
     '#/calendar', '#/tonight', '#/rewatch', '#/rank', '#/order', '#/together', '#/history', '#/check', `#/wrapped/${YEAR}`, `#/wrapped/${YEAR}?who=partner`, '#/map', '#/map?y=all',
     '#/bingo', `#/bingo?p=${YEAR}`, '#/crowd', '#/eps/10', '#/people', '#/people?r=directing', '#/quiz',
-    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/personality?p=year', '#/personality?p=month', '#/advent', '#/fun', '#/layout'];
+    '#/blur', '#/blur?m=free', '#/showdown', '#/degrees', '#/degrees?a=Actor%20A&b=Actor%20A&who=both', '#/personality', '#/personality?p=year', '#/personality?p=month', '#/advent', '#/fun', '#/layout', '#/top100', '#/theme/top-horror', '#/theme/top-y2010', '#/theme/top-tv-drama'];
   for (const r of routes) {
     await go(a.page, r);
     await a.page.waitForTimeout(150);
@@ -983,6 +983,43 @@ await test('quick "Watched" on an episode asks rating, platform and company, sta
   const b = await a.page.$('[data-next="tv:10"]');
   if (b) { await b.click(); await a.page.waitForSelector('dialog .quick-ep'); await a.page.click('dialog #cancel'); }
   noErrors(a.errors, 'quick episode');
+  await a.close();
+});
+
+await test('Top 100 lists: tabs, progress, weighted ranking and the not-seen filter', async () => {
+  const a = await open();
+  await go(a.page, '#/library/collections');
+  assert(await a.page.$('a.top100-link[href="#/top100"]'), 'Collections should link to the Top 100 lists');
+  await go(a.page, '#/top100');
+  await a.page.waitForFunction(() => document.querySelectorAll('.top-card .bar').length >= 18, null, { timeout: 15000 });
+  let t = await text(a.page);
+  assert(/0 of 100/.test(t), 'genre cards should show progress out of 100');
+  assert(/animated films/.test(t) && /horror films/.test(t) && /action films/.test(t), 'genre lists should be there');
+  await a.page.click('[data-group="Years"]');
+  await a.page.click('[data-decade="1990"]');
+  await a.page.waitForFunction(() => document.querySelectorAll('.year-grid .top-card').length === 10);
+  t = await a.page.$eval('.year-grid', (g) => g.textContent);
+  assert(/1999/.test(t) && /1990/.test(t) && !/2010/.test(t), 'the 1990s tab should hold 1990 to 1999 only');
+  await a.page.click('[data-group="World and anime"]');
+  t = await text(a.page);
+  assert(/anime series/.test(t) && /K-dramas/.test(t), 'anime and K-drama lists should be there');
+  // A list: 100 ranked titles, the weighted score drops the barely-rated 9.6.
+  await go(a.page, '#/theme/top-horror');
+  await a.page.waitForSelector('.rank-badge');
+  const first = await a.page.$eval('.seen-cell .cell-meta', (m) => m.innerText.replace(/\s+/g, ' '));
+  assert(/^Top pick 2 /.test(first) && /★ 9\.2/.test(first), `number 1 should be the well-rated title, got ${first}`);
+  assert((await a.page.$$('.seen-cell')).length === 100, 'the list should hold 100 titles');
+  t = await text(a.page);
+  assert(/IMDb/.test(t) && /at least 800 votes/.test(t), 'the list should say what it is based on');
+  await a.page.click('.seen-cell .seen-btn');
+  await a.page.waitForTimeout(200);
+  await a.page.click('[data-show="unseen"]');
+  assert((await a.page.$$('.seen-cell')).length === 99, 'not seen yet should hide the one seen');
+  await go(a.page, '#/top100');
+  await a.page.click('[data-group="Film genres"]');
+  t = await a.page.$eval('a[href="#/theme/top-horror"]', (c) => c.textContent);
+  assert(/1 of 100/.test(t), 'progress should count the title just seen');
+  noErrors(a.errors, 'top 100');
   await a.close();
 });
 

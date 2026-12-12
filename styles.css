@@ -1100,3 +1100,15 @@ body.festive::before {
 /* Quick "Watched" sheet for the next episode */
 .quick-ep .qe-more summary { cursor: pointer; padding: 4px 0; }
 .quick-ep .qe-more[open] { display: flex; flex-direction: column; gap: 10px; }
+
+/* Top 100 lists */
+.top100-link { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin: 14px 0 4px; color: var(--text); }
+.top100-link:hover { border-color: var(--muted); }
+.top100-link > span:nth-child(2) { display: flex; flex-direction: column; flex: 1; }
+.top100-link .theme-emoji { font-size: 1.8rem; line-height: 1; }
+.top-card .bar { margin-top: auto; }
+.top-card.complete { border-color: var(--good); }
+.year-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.year-grid .top-card { min-height: 72px; }
+.top-year { font-size: 1.3rem; font-weight: 700; }
+.rank-badge { position: absolute; top: 4px; left: 4px; z-index: 1; min-width: 26px; padding: 2px 6px; border-radius: 999px; background: rgba(0, 0, 0, .78); color: #fff; font-size: .78rem; font-weight: 700; text-align: center; pointer-events: none; }

@@ -37,19 +37,20 @@ export function isSeen(key) {
   return db.isWatched(key);
 }
 
-function cell(it, dismiss = false) {
+function cell(it, dismiss = false, ranked = false) {
   const st = itemState(it);
   const key = keyOf(it);
   return `<li class="seen-cell ${st.seen ? 'is-seen' : ''}" data-key="${esc(key)}">
+    ${ranked && it.rank ? `<span class="rank-badge" aria-label="Number ${it.rank}">${it.rank}</span>` : ''}
     <a href="${linkFor(key)}" title="${esc(it.title)} ${esc(it.year)}">${poster(it.posterPath, it.title)}</a>
     ${dismiss ? `<button type="button" class="hide-btn" data-hide="${esc(key)}" aria-label="Not for me: hide ${esc(it.title)} for now" title="Not now">✕</button>` : ''}
     <button type="button" class="seen-btn ${st.seen ? 'on' : ''} ${st.part ? 'part' : ''}" data-seen="${esc(key)}" aria-pressed="${st.seen}" aria-label="${esc(it.title)}: ${st.seen ? 'seen' : 'mark as seen'}">${esc(st.label)}</button>
-    <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.character ? ` · ${esc(it.character)}` : ''}</span></span>
+    <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.character ? ` · ${esc(it.character)}` : ''}${ranked && it.voteAvg ? ` · ★ ${it.voteAvg.toFixed(1)}` : ''}</span></span>
   </li>`;
 }
 
-export function seenGrid(items, { dismiss = false } = {}) {
-  return `<ul class="grid seen-grid">${items.map((it) => cell(it, dismiss)).join('')}</ul>`;
+export function seenGrid(items, { dismiss = false, ranked = false } = {}) {
+  return `<ul class="grid seen-grid">${items.map((it) => cell(it, dismiss, ranked)).join('')}</ul>`;
 }
 
 // Update buttons in place so the page doesn't jump while you tap through it.
@@ -579,6 +580,7 @@ function progressOf(keys) {
 export const collHref = (c) => (c.type === 'theme' ? `#/theme/${c.ref}` : c.type === 'franchise' ? `#/collection/${c.ref}` : c.type === 'person' ? `#/person/${c.ref}?r=${c.role}&k=movie` : c.ref === 'shows' ? '#/browse?k=tv&l=top' : '#/browse?k=movie&l=top');
 
 const tried = new Set(); // asked TMDB this session already
+const topCount = () => themes.THEMES.length - themes.SUGGESTED.length;
 
 let collTab = 'active'; // In progress or Completed, for this visit
 let themeGroup = themes.GROUPS[0];
@@ -622,13 +624,14 @@ let scanning = false;
 const scanListeners = new Set();
 export const onCollectionsFound = (fn) => scanListeners.add(fn);
 const tell = (list) => scanListeners.forEach((fn) => fn(list));
+const isTopList = (c) => (c.type === 'theme' && themes.getTheme(c.ref)?.top ? 1 : 0);
 export async function scanCollections() {
   if (scanning || !tmdb.hasKey()) return;
   const stale = (c) => { const x = collCache(c.id); return !x || Date.now() - x.at > (c.tracked ? CACHE_DAYS : AUTO_DAYS) * 864e5; };
   // Tracked ones first, then franchises and people (one lookup each), then themes.
   const order = { franchise: 1, person: 2, theme: 3, top: 4 };
   const todo = candidates().filter((c) => stale(c) && !tried.has(c.id) && (c.tracked || c.type !== 'top'))
-    .sort((a, b) => (b.tracked - a.tracked) || (order[a.type] - order[b.type]));
+    .sort((a, b) => (b.tracked - a.tracked) || (order[a.type] - order[b.type]) || (isTopList(a) - isTopList(b)));
   if (!todo.length) return;
   scanning = true;
   const before = new Set(completedCollections().map((c) => c.id));
@@ -674,12 +677,12 @@ export function collectionsBody(view) {
     const complete = pr && pr.total && pr.seen >= pr.total;
     return `<li class="coll ${complete ? 'complete' : ''}"><a href="${collHref(c)}">
       ${t ? `<span class="coll-img poster-blank theme-emoji">${t.emoji}</span>` : cache?.posterPath ? `<img class="coll-img" src="${tmdb.img(cache.posterPath, 'w154')}" alt="" loading="lazy">` : `<span class="coll-img poster-blank">${c.type === 'top' ? '★' : ''}</span>`}
-      <span class="coll-text"><b>${esc(c.name)}</b>
+      <span class="coll-text"><b>${esc(t ? t.name : c.name)}</b>
         ${pr ? `<span class="bar"><i style="width:${pct}%"></i></span><span class="muted small">${pr.seen.toLocaleString()} of ${pr.total.toLocaleString()} seen · ${complete ? 'Complete 🎉' : `${pct}% · ${(pr.total - pr.seen).toLocaleString()} to go`}</span>` : '<span class="muted small">Counting…</span>'}
       </span></a>
       ${c.tracked === false ? '' : `<button type="button" class="link small" data-untrack="${esc(c.id)}" aria-label="Stop tracking ${esc(c.name)}">Remove</button>`}</li>`;
   };
-  const groupThemes = themes.THEMES.filter((t) => t.group === themeGroup);
+  const groupThemes = themes.SUGGESTED.filter((t) => t.group === themeGroup);
   const html = `
     <p class="muted small">Franchises, directors, themes and top lists you're working through. Finish any collection, tracked or not, and it lands in <b>Completed</b> by itself. Track one to follow your progress under In progress.</p>
     ${tracked.length || done.length ? `<div class="filter-row" role="group" aria-label="Show">
@@ -693,7 +696,8 @@ export function collectionsBody(view) {
       ${!db.isTracked('top:shows') ? '<button type="button" class="btn" data-track-top="shows">+ Top 100 shows</button>' : ''}
       <a class="btn" href="#/browse?l=series">+ Find a franchise</a>
     </div>
-    <section class="suggest"><h2>Suggested collections <span class="count">${themes.THEMES.length}</span></h2>
+    <a class="top100-link" href="#/top100"><span class="theme-emoji" aria-hidden="true">🏆</span><span><b>Top 100 lists</b><span class="muted small">${topCount()} best-rated lists by genre, country, decade and year</span></span><span aria-hidden="true">›</span></a>
+    <section class="suggest"><h2>Suggested collections <span class="count">${themes.SUGGESTED.length}</span></h2>
       <div class="filter-row" role="group" aria-label="Theme group">${themes.GROUPS.map((g) => `<button type="button" class="chip ${g === themeGroup ? 'sel' : ''}" data-tgroup="${esc(g)}" aria-pressed="${g === themeGroup}">${esc(g)}</button>`).join('')}</div>
       <div class="theme-grid">${groupThemes.map((t) => themes.themeCard(t, prOf({ id: db.collectionId('theme', t.id) }))).join('')}</div>
     </section>
