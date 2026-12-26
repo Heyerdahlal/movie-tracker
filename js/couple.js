@@ -11,7 +11,8 @@
 //   couple.answers[id]  what you did with something of theirs: "r:<recId>" for
 //                       one of their recommendations ("added", "seen", "no"),
 //                       "w:<watchId>" for one of their watched-together entries
-//                       ("logged", "skip").
+//                       ("logged", with mine = your entry's id; "skip"; or
+//                       "later": don't pop up again, but keep it on Home).
 //   couple.goals[year]  a shared goal: { titles, films, episodes }. titles =
 //                       films and seasons finished together; episodes is no
 //                       longer offered but kept if saved earlier. The newest of the
@@ -19,8 +20,8 @@
 //   couple.services.ours  { names: [...] } streaming services you have.
 //
 // "Watched together" needs nothing new: a diary entry with their name under
-// "With" counts. When they log one with your name, your app offers to log it
-// too, in one tap.
+// "With" counts. When they log one with your name, your app asks you to log it
+// too, with their date, place and service filled in.
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
@@ -54,6 +55,14 @@ function samePair(a, b) {
   return db.parseRanges(b.eps).some((e) => x.has(e));
 }
 
+// One of you logged this entry from the other's prompt. That keeps the two
+// together even if the date was changed along the way.
+function linked(mineId, theirId) {
+  const a = db.getCouple('answers')['w:' + theirId], b = theirCouple('answers')['w:' + mineId];
+  return (a?.status === 'logged' && a.mine === mineId) || (b?.status === 'logged' && b.mine === theirId);
+}
+const paired = (mine, their) => samePair(mine, their) || linked(mine.id, their.id);
+
 let tMemo = null;
 // Every watch you had together: yours with their name, plus theirs with yours
 // that you haven't logged a matching entry for.
@@ -65,7 +74,7 @@ export function togetherWatches() {
   const out = mine.watches.filter((w) => withName(w, pName)).map((w) => ({ ...w, from: 'me' }));
   for (const w of data?.watches || []) {
     if (!withName(w, me)) continue;
-    if (out.some((x) => samePair(x, w))) continue;
+    if (out.some((x) => paired(x, w))) continue;
     out.push({ ...w, from: 'them' });
   }
   out.sort(db.byDateDesc);
@@ -77,18 +86,31 @@ db.onChange(() => { version++; });
 
 export const togetherCount = () => (partner.log() ? togetherWatches().length : 0);
 
-// Their entries with your name that you haven't logged or skipped (last 60 days).
+// Their entries with your name that you haven't logged or skipped, if they were
+// added in the last 60 days. It goes by when they logged it, not the watch date,
+// so an old evening they only now remembered counts too. Episodes of one season
+// from the same evening come as one item; ids holds every entry behind it.
 export function pendingTogether() {
   const data = theirs();
   const me = partner.selfName();
   if (!data || !me) return [];
   const mine = db.getState().watches;
   const answers = db.getCouple('answers');
-  const today = new Date().toISOString().slice(0, 10);
-  return (data.watches || [])
-    .filter((w) => withName(w, me) && days(w.date, today) <= 60 && !answers['w:' + w.id] && !mine.some((x) => samePair(x, w)))
-    .sort(db.byDateDesc);
+  const since = Date.now() - 60 * 864e5;
+  const done = (w) => ['logged', 'skip'].includes(answers['w:' + w.id]?.status);
+  const out = new Map();
+  for (const w of [...(data.watches || [])].sort(db.byDateDesc)) {
+    if (!w.date || !withName(w, me) || !(Date.parse(w.updatedAt || w.createdAt || w.date) >= since)) continue;
+    if (done(w) || mine.some((x) => paired(x, w))) continue;
+    const id = db.isTv(w.movieId) ? [w.movieId, w.season, w.date, ...w.with.map((n) => n.toLowerCase()).sort()].join('|') : w.id;
+    const g = out.get(id);
+    if (g) { g.eps = db.toRanges([...new Set([...db.parseRanges(g.eps), ...db.parseRanges(w.eps)])].sort((a, b) => a - b)); g.ids.push(w.id); }
+    else out.set(id, { ...w, ids: [w.id] });
+  }
+  return [...out.values()];
 }
+
+const answerTogether = (ids, value) => db.setCoupleMany('answers', Object.fromEntries(ids.map((id) => ['w:' + id, { ...value, at: new Date().toISOString() }])));
 
 // Copy their snapshot of a title into your log, so it shows up properly.
 async function ensureSnap(key, mini = null) {
@@ -104,17 +126,67 @@ async function ensureSnap(key, mini = null) {
   }
 }
 
-async function logToo(watchId) {
-  const w = (theirs()?.watches || []).find((x) => x.id === watchId);
-  if (!w) return;
-  const pName = partner.name(), me = partner.selfName();
-  await ensureSnap(w.movieId);
-  const ctx = { where: w.where || '', service: w.service || '', with: [pName, ...(w.with || []).filter((n) => !sameName(n, me))] };
-  const mine = db.isTv(w.movieId)
-    ? db.addEpisodeWatch({ showId: w.movieId, season: w.season, episodes: db.parseRanges(w.eps), date: w.date, ...ctx })
-    : db.addWatch({ movieId: w.movieId, date: w.date, ...ctx });
-  db.setCouple('answers', 'w:' + w.id, { status: 'logged', at: new Date().toISOString() });
-  toast(`Logged with ${partner.name()} · ${plural(togetherCount(), 'watch', 'watches')} together`, () => { db.deleteWatch(mine.id); db.setCouple('answers', 'w:' + w.id, { status: '' }); });
+// The log forms live in app.js, which hands them over at the start.
+let forms = null;
+export const useForms = (f) => { forms = f; };
+
+// A copy of the title for the form. Nothing is saved until they press Save.
+async function titleFor(key) {
+  const own = db.getState().movies[key], s = theirs()?.movies?.[key];
+  if (own && !own.partial) return own;
+  if (s && !s.partial) return s;
+  try { return db.isTv(key) ? await tmdb.showDetails(db.tmdbIdOf(key)) : await tmdb.details(key); }
+  catch { return own || s || null; }
+}
+
+// Open the log form for one of their entries, filled in to match it.
+// asked: it popped up by itself (place = "1 of 3"), so closing it means "not now".
+async function openLogToo(w, { asked = false, place = '' } = {}) {
+  const m = await titleFor(w.movieId);
+  if (!m) { if (!asked) toast("Couldn't load that title"); return false; }
+  if (modal.open || (asked && !canAsk())) return false;
+  const me = partner.selfName();
+  let outcome = '';
+  const from = {
+    date: w.date, season: w.season, eps: w.eps, where: w.where || '', service: w.service || '',
+    with: [partner.name(), ...(w.with || []).filter((n) => !sameName(n, me))],
+    title: `Watched with ${partner.name()}`,
+    text: `${partner.name()} logged this${place ? ` (${place})` : ''}. The date is filled in to match theirs. Add your own rating.`,
+    // Called with your new entry. Returns what Undo should also do.
+    saved(mine) {
+      outcome = 'logged';
+      answerTogether(w.ids, { status: 'logged', mine: mine.id });
+      return () => answerTogether(w.ids, { status: 'later' });
+    },
+    notMe() { outcome = 'skip'; quietUntil = Date.now() + 5200; modal.close(); skipTogether(w.ids); },
+  };
+  (db.isTv(w.movieId) ? forms.episodes : forms.film)(m, from);
+  if (asked) modal.addEventListener('close', () => {
+    if (outcome) { setTimeout(askLogToo, outcome === 'skip' ? 5300 : 400); return; }
+    answerTogether(pendingTogether().flatMap((x) => x.ids), { status: 'later' });
+  }, { once: true });
+  return true;
+}
+
+function skipTogether(ids) {
+  answerTogether(ids, { status: 'skip' });
+  toast('Hidden', () => answerTogether(ids, { status: 'later' }));
+}
+
+// Ask by itself on Home, once per entry. "Not now" is remembered on all your
+// devices, and the entry stays on Home under "From <name>".
+let canAsk = () => false;
+export const askWhen = (fn) => { canAsk = fn; };
+let asking = false;
+let quietUntil = 0; // leaves room to press Undo after "Not me"
+export async function askLogToo() {
+  if (asking || !forms || Date.now() < quietUntil || !canAsk()) return;
+  const answers = db.getCouple('answers');
+  const fresh = pendingTogether().filter((w) => w.ids.some((id) => answers['w:' + id]?.status !== 'later'));
+  if (!fresh.length) return;
+  asking = true;
+  try { await openLogToo(fresh[0], { asked: true, place: fresh.length > 1 ? `1 of ${fresh.length}` : '' }); }
+  finally { asking = false; }
 }
 
 // ---- Recommendations ---------------------------------------------------------------
@@ -203,12 +275,8 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   if (b.dataset.recommend) openRecommend(b.dataset.recommend);
   else if (b.dataset.recAnswer) answerRec(b.dataset.recId, b.dataset.recAnswer);
-  else if (b.dataset.logToo) logToo(b.dataset.logToo);
-  else if (b.dataset.skipTogether) {
-    const id = b.dataset.skipTogether;
-    db.setCouple('answers', 'w:' + id, { status: 'skip', at: new Date().toISOString() });
-    toast('Hidden', () => db.setCouple('answers', 'w:' + id, { status: '' }));
-  }
+  else if (b.dataset.logToo) { const w = pendingTogether().find((x) => x.id === b.dataset.logToo); if (w) openLogToo(w); }
+  else if (b.dataset.skipTogether) skipTogether(pendingTogether().find((x) => x.id === b.dataset.skipTogether)?.ids || [b.dataset.skipTogether]);
 });
 
 // Extra bits on a title's partner line: their recommendation, and the button.
@@ -228,7 +296,7 @@ function inboxCards(limit = 20) {
     const m = metaOf(w.movieId);
     return `<li class="alert-card">
       <a href="${linkFor(w.movieId)}" class="alert-main">${poster(m.posterPath, m.title, 'w92', 'poster thumb')}
-        <span><b>${esc(m.title)}</b><span class="alert-what">Watched with you${db.isTv(w.movieId) ? ` · ${epLabel(w.season, w.eps)}` : ''}</span><span class="muted small">${who()} logged it ${fmtDate(w.date)}</span></span></a>
+        <span><b>${esc(m.title)}</b><span class="alert-what">Watched with you${db.isTv(w.movieId) ? ` · ${epLabel(w.season, w.eps)}` : ''}</span><span class="muted small">Watched ${fmtDate(w.date)}</span></span></a>
       <span class="alert-actions"><button type="button" class="chip plus" data-log-too="${esc(w.id)}">Log it too</button><button type="button" class="link small" data-skip-together="${esc(w.id)}">Not me</button></span>
     </li>`;
   };
@@ -708,7 +776,7 @@ function statsTab() {
       <span class="tile"><b>${f.months.size}</b><span>months with a movie night</span></span>
     </section>
     ${goalBox(f)}
-    ${!f.all.length ? `<section class="empty-hero"><p>When you log a watch, tick <b>${name}</b> under “With”. It counts here, and ${name} gets a one-tap prompt to log it too.</p></section>` : `
+    ${!f.all.length ? `<section class="empty-hero"><p>When you log a watch, tick <b>${name}</b> under “With”. It counts here, and ${name} gets asked to log it too, with the same date filled in.</p></section>` : `
     <p class="muted small center">${first ? `First logged together: ${esc(metaOf(first.movieId).title)}, ${fmtDate(first.date)}.` : ''}</p>
     ${years.length > 1 ? `<section><h2>Films together by year</h2>${bars(years.map(([y, n]) => [y, n]).reverse(), 10)}</section>` : ''}
     ${f.genres.size ? `<section><h2>Your genres together</h2>${bars([...f.genres].map(([g, n]) => [esc(g), n]))}</section>` : ''}

@@ -583,24 +583,25 @@ function undoEdit(old) {
 }
 
 // Log a new watch, or edit an existing one.
-function openLog(m, existing = null) {
+// from: your partner's entry for the same evening, to start from (see couple.js).
+function openLog(m, existing = null, from = null) {
   const id = String(m.id);
   const priorWatched = db.isWatched(id) && !existing;
   let rating = db.score(existing ? existing.rating : db.getEntry(id)?.rating); // out of 10 while editing
   modal.innerHTML = `
     <form method="dialog" class="log-form">
-      <header><h2>${existing ? 'Edit diary entry' : priorWatched ? 'Log a rewatch' : 'Log a watch'}</h2>
-        <p class="muted">${esc(m.title)} ${esc(m.year)}</p></header>
-      <label>Date watched <input type="date" name="date" required max="${todayStr()}" value="${existing ? existing.date : todayStr()}"></label>
+      <header><h2>${from ? esc(from.title) : existing ? 'Edit diary entry' : priorWatched ? 'Log a rewatch' : 'Log a watch'}</h2>
+        <p class="muted">${esc(m.title)} ${esc(m.year)}</p>${from ? `<p class="small">${esc(from.text)}</p>` : ''}</header>
+      <label>Date watched <input type="date" name="date" required max="${todayStr()}" value="${existing ? existing.date : from?.date || todayStr()}"></label>
       <div class="field"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
-      ${ctx.fields(existing, id)}
+      ${ctx.fields(existing || from, id)}
       ${existing ? '' : match.secretHint()}
       <label>Note <textarea name="note" rows="3" placeholder="What you thought (optional)">${esc(existing?.note || '')}</textarea></label>
-      ${!existing && !db.isWatched(id) ? `<p class="muted small">Don't remember when you saw it? <button type="button" class="link" id="justSeen">Mark as seen without a date</button></p>` : ''}
+      ${!existing && !from && !db.isWatched(id) ? `<p class="muted small">Don't remember when you saw it? <button type="button" class="link" id="justSeen">Mark as seen without a date</button></p>` : ''}
       <footer>
-        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : from ? '<button type="button" class="link" id="notMe">Not me</button>' : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn" value="cancel" id="cancel">Cancel</button>
+        <button type="button" class="btn" value="cancel" id="cancel">${from ? 'Not now' : 'Cancel'}</button>
         <button type="submit" class="btn primary">Save</button>
       </footer>
     </form>`;
@@ -623,6 +624,7 @@ function openLog(m, existing = null) {
     toast(`Counted as seen · ${plural(db.counts().moviesSeen, 'movie')}`, () => db.restoreEntry(id, before));
   };
   match.bindSecretHint(form);
+  if (from) modal.querySelector('#notMe').onclick = from.notMe;
   const del = modal.querySelector('#del');
   if (del) del.onclick = () => {
     const copy = { ...existing };
@@ -641,14 +643,16 @@ function openLog(m, existing = null) {
       toast('Diary entry updated', () => { undoEdit(existing); db.restoreEntry(id, before); });
     } else {
       if (m.fetchedAt) db.saveMovie(m);
+      else if (from) db.saveMovieLite(m);
       const before = db.captureEntry(id);
       const extra = ctx.read(form);
       // Watched with your partner: the rating stays secret until they rate too.
       const secret = rating && match.secretFor(extra.with, id);
       const w = db.addWatch({ movieId: id, date, rating: secret ? null : db.toStored(rating), note: fd.get('note'), ...extra });
       if (secret) match.setSecret(id, date, db.toStored(rating));
+      const unanswer = from?.saved(w);
       const c = db.counts();
-      const undo = () => { db.deleteWatch(w.id); db.restoreEntry(id, before); if (secret) match.clearSecret(id, date); };
+      const undo = () => { unanswer?.(); db.deleteWatch(w.id); db.restoreEntry(id, before); if (secret) match.clearSecret(id, date); };
       toast(`${priorWatched ? `Rewatch logged · ${plural(c.thisYear, 'film')} in ${c.year}` : `Logged · ${plural(c.moviesSeen, 'movie')} seen`}${secret ? ' · rating kept secret' : ''}${navigator.onLine ? '' : ' · saved offline'}`, undo);
     }
     modal.close();
@@ -925,42 +929,43 @@ function show(view, id, params) {
 }
 
 // Log episodes with a date (diary) or without one (seen sometime), or edit a dated entry.
-function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } = {}) {
+function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, from: partnerEntry = null } = {}) {
+  const start = existing || partnerEntry; // what the form starts from, if anything
   const key = db.showKey(m.id);
   const seasons = [...(m.seasons || [])].filter((x) => x.episodes > 0).sort((a, b) => (a.n === 0) - (b.n === 0) || a.n - b.n);
   const p = db.showProgress(key, m);
-  let n = existing ? Number(existing.season) : season ?? p.next?.season ?? seasons[0]?.n ?? 1;
+  let n = start ? Number(start.season) : season ?? p.next?.season ?? seasons[0]?.n ?? 1;
   const nextIn = (sn) => {
     const set = db.seenEpisodes(key).get(sn) || new Set();
     const a = db.airedCount(m, sn) || seasons.find((x) => x.n === sn)?.episodes || 1;
     for (let i = 1; i <= a; i++) if (!set.has(i)) return i;
     return 1;
   };
-  const exEps = existing ? db.parseRanges(existing.eps) : null;
+  const exEps = start ? db.parseRanges(start.eps) : null;
   const contiguous = exEps && exEps.length && exEps[exEps.length - 1] - exEps[0] + 1 === exEps.length;
-  let from = existing ? exEps[0] : nextIn(n);
-  let to = existing ? exEps[exEps.length - 1] : from;
+  let from = start ? exEps[0] : nextIn(n);
+  let to = start ? exEps[exEps.length - 1] : from;
   let rating = existing ? db.score(existing.rating) : null; // out of 10 while editing
   const maxFor = (sn) => seasons.find((x) => x.n === sn)?.episodes || 9999;
   modal.innerHTML = `
     <form method="dialog" class="log-form">
-      <header><h2>${existing ? 'Edit diary entry' : 'Log episodes'}</h2><p class="muted">${esc(m.title)}</p></header>
+      <header><h2>${partnerEntry ? esc(partnerEntry.title) : existing ? 'Edit diary entry' : 'Log episodes'}</h2><p class="muted">${esc(m.title)}</p>${partnerEntry ? `<p class="small">${esc(partnerEntry.text)}</p>` : ''}</header>
       <div class="ep-pick">
         <label>Season <select name="season">${seasons.map((x) => `<option value="${x.n}" ${x.n === n ? 'selected' : ''}>${x.n === 0 ? 'Specials' : `Season ${x.n}`}</option>`).join('')}</select></label>
         <label>From episode <input type="number" name="from" min="1" max="${maxFor(n)}" value="${from}" inputmode="numeric" required></label>
         <label>To episode <input type="number" name="to" min="1" max="${maxFor(n)}" value="${to}" inputmode="numeric" required></label>
       </div>
-      ${existing && !contiguous ? `<p class="muted small">This entry holds ${esc(epLabel(existing.season, existing.eps))} (${esc(existing.eps)}). Saving keeps that list unless you change the numbers.</p>` : ''}
+      ${start && !contiguous ? `<p class="muted small">This entry holds ${esc(epLabel(start.season, start.eps))} (${esc(start.eps)}). Saving keeps that list unless you change the numbers.</p>` : ''}
       <p class="muted small" id="epSummary"></p>
-      ${existing ? '' : `<div class="field"><label class="check"><input type="checkbox" name="undated"> I don't remember when (count without a date)</label></div>`}
-      <label id="dateLabel">Date watched <input type="date" name="date" max="${todayStr()}" value="${existing ? existing.date : todayStr()}"></label>
+      ${start ? '' : `<div class="field"><label class="check"><input type="checkbox" name="undated"> I don't remember when (count without a date)</label></div>`}
+      <label id="dateLabel">Date watched <input type="date" name="date" max="${todayStr()}" value="${start?.date || todayStr()}"></label>
       <div class="field" id="rateField"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
-      <div id="ctxBox">${ctx.fields(existing, key)}</div>
+      <div id="ctxBox">${ctx.fields(start, key)}</div>
       <label id="noteLabel">Note <textarea name="note" rows="2" placeholder="Optional">${esc(existing?.note || '')}</textarea></label>
       <footer>
-        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
+        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : partnerEntry ? '<button type="button" class="link" id="notMe">Not me</button>' : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn" id="cancel">Cancel</button>
+        <button type="button" class="btn" id="cancel">${partnerEntry ? 'Not now' : 'Cancel'}</button>
         <button type="submit" class="btn primary">Save</button>
       </footer>
     </form>`;
@@ -998,6 +1003,7 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
   ctx.bind(form);
   modal.querySelector('#clearRating').onclick = () => { rating = null; paintStars(); };
   modal.querySelector('#cancel').onclick = () => modal.close();
+  if (partnerEntry) modal.querySelector('#notMe').onclick = partnerEntry.notMe;
   const del = modal.querySelector('#del');
   if (del) del.onclick = () => {
     const copy = { ...existing };
@@ -1011,8 +1017,8 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
     const b = Math.max(Number(fromIn.value), Number(toIn.value));
     if (!a || !b) return;
     let nums = Array.from({ length: b - a + 1 }, (_, i) => a + i);
-    if (existing && !contiguous && a === exEps[0] && b === exEps[exEps.length - 1] && n === Number(existing.season)) nums = exEps;
-    if (!db.getShow(key) && m.fetchedAt) db.saveShow(m);
+    if (start && !contiguous && a === exEps[0] && b === exEps[exEps.length - 1] && n === Number(start.season)) nums = exEps;
+    if (!db.getShow(key) && (m.fetchedAt || partnerEntry)) db.saveShow(m);
     if (undatedBox?.checked) {
       const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
       db.setEpisodesSeen(key, n, nums, true);
@@ -1025,7 +1031,8 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null } =
         toast('Diary entry updated', () => undoEdit(existing));
       } else {
         const w = db.addEpisodeWatch({ showId: key, season: n, episodes: nums, date, rating: db.toStored(rating), note: form.elements.note.value, ...ctx.read(form) });
-        toast(`${epLabel(n, w.eps)} logged · ${plural(db.counts().episodesSeen, 'episode')} seen`, () => db.deleteWatch(w.id));
+        const unanswer = partnerEntry?.saved(w);
+        toast(`${epLabel(n, w.eps)} logged · ${plural(db.counts().episodesSeen, 'episode')} seen`, () => { unanswer?.(); db.deleteWatch(w.id); });
       }
     }
     modal.close();
@@ -1666,10 +1673,21 @@ sync.onSettings(() => {
 
 // ---- Start -----------------------------------------------------------------
 
+// Your partner logged something you watched together: ask you to log it too.
+// Only on Home, when nothing else is open or being typed, and once your own log
+// is up to date (you may have logged it already on another device).
+couple.useForms({ film: (m, from) => openLog(m, null, from), episodes: (m, from) => openEpisodeLog(m, { from }) });
+couple.askWhen(() => current?.name === 'home' && !modal.open && document.visibilityState === 'visible'
+  && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && sync.getStatus().state !== 'syncing');
+
 await db.load();
 route();
 sync.start();
 partner.start();
+
+partner.onUpdate(() => setTimeout(couple.askLogToo, 0));
+sync.onStatus((st) => { if (st.state !== 'syncing') setTimeout(couple.askLogToo, 0); });
+window.addEventListener('hashchange', () => setTimeout(couple.askLogToo, 0));
 
 // The other person's log arrived or changed: redraw where it shows.
 partner.onUpdate(() => {
