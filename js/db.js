@@ -15,10 +15,12 @@
 //             rating = your current rating, stored on the original five-star scale
 //             in quarter steps (0.25 to 5, or null). The app shows it out of 10
 //             (score = rating x 2), so old data and old devices never need converting.
+//             ratedAt = when it last changed, so it merges on its own.
 //   watches:  [ { id, movieId, date, rating, note, createdAt, source } ]
 //             Dated viewings. These are the diary. A movie can have many
 //             (rewatches). source is "app" now, "letterboxd"/"imdb" for
-//             later imports.
+//             later imports. For a film, rating is what you gave it that time;
+//             screens show the film's current rating instead (see watchRating).
 //
 // A movie counts as watched if library.seen is true OR it has any watch.
 // Only watches (dated) appear in the diary and in time-based stats.
@@ -272,9 +274,25 @@ export function setSeen(movieId, seen) {
 export const score = (stored) => (stored ? Math.round(stored * 4) / 2 : null);
 export const toStored = (s) => (s ? s / 2 : null);
 
+// The rating to show on a diary entry. A film has one rating, the latest one,
+// wherever you gave it, so every screen shows the same. A TV entry keeps its own,
+// since that is for those episodes and not the whole show.
+// s: whose log the entry is from (yours unless you say otherwise).
+export function watchRating(w, s = state) {
+  if (isTv(w.movieId)) return w.rating || null;
+  const e = s?.library?.[w.movieId];
+  if (e?.rating) return e.rating;
+  return e?.ratedAt ? null : w.rating || null; // ratedAt with no rating = you cleared it
+}
+
+function rate(e, rating) {
+  e.rating = rating || null;
+  e.ratedAt = new Date().toISOString();
+}
+
 export function setRating(movieId, rating) {
   const e = entry(movieId);
-  e.rating = rating || null;
+  rate(e, rating);
   touch(e);
   save();
 }
@@ -333,6 +351,7 @@ export function captureEntry(key) {
 }
 export function restoreEntry(key, copy) {
   const e = entry(key);
+  if ((e.rating || null) !== (copy.rating || null)) e.ratedAt = new Date().toISOString();
   for (const f of UNDO_FIELDS) { if (copy[f] === null || copy[f] === undefined) { if (f === 'wlNote' || f === 'wlPriority' || f === 'fav') delete e[f]; else e[f] = f === 'seen' || f === 'watchlist' ? false : null; } else e[f] = copy[f]; }
   touch(e);
   save();
@@ -368,7 +387,7 @@ export function addWatch({ movieId, date, rating = null, note = '', ...ctx }) {
   state.watches.push(w);
   const e = entry(movieId);
   e.watchlist = false;
-  if (w.rating) e.rating = w.rating;
+  if (w.rating) rate(e, w.rating);
   touch(e);
   save();
   return w;
@@ -397,7 +416,11 @@ export function updateWatch(id, patch) {
     delete w.where; delete w.service; delete w.with; delete w.price;
     Object.assign(w, context(keep));
   }
-  if (patch.rating && !isTv(w.movieId)) { const e = entry(w.movieId); e.rating = patch.rating; touch(e); }
+  // Editing the rating on a film's diary entry (clearing it too) changes the film's.
+  if ('rating' in patch && !isTv(w.movieId)) {
+    const e = entry(w.movieId);
+    if ((e.rating || null) !== (patch.rating || null)) { rate(e, patch.rating); touch(e); }
+  }
   save();
 }
 
@@ -895,6 +918,8 @@ export function restoreTo(old) {
     for (const n of seasons) eps[n] = { r: o?.eps?.[n]?.r || '', at: now };
     const e = o ? { ...o } : { seen: false, rating: null, watchlist: false, watchlistAddedAt: null, seenMarkedAt: null };
     if (isTv(k) || o?.eps || c?.eps) { e.kind = 'tv'; e.eps = eps; e.dropped = o?.dropped || null; e.droppedAt = now; }
+    if ((o?.rating || null) !== (c?.rating || null)) e.ratedAt = now;
+    else if (c?.ratedAt) e.ratedAt = c.ratedAt;
     e.updatedAt = now;
     next.library[k] = e;
   }
@@ -944,7 +969,10 @@ const later = (a, b) => ((a || '') >= (b || '') ? a : b);
 function mergeEntry(x, y) {
   if (!y) return x;
   if (!x) return y;
-  const win = (x.updatedAt || '') >= (y.updatedAt || '') ? x : y;
+  let win = (x.updatedAt || '') >= (y.updatedAt || '') ? x : y;
+  // The latest rating wins, even if the other device changed something else later.
+  const rated = (x.ratedAt || '') === (y.ratedAt || '') ? win : (x.ratedAt || '') > (y.ratedAt || '') ? x : y;
+  if (rated !== win) win = { ...win, rating: rated.rating, ratedAt: rated.ratedAt };
   if (!x.eps && !y.eps) return win;
   const eps = {};
   for (const n of new Set([...Object.keys(x.eps || {}), ...Object.keys(y.eps || {})])) {

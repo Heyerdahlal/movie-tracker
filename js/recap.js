@@ -84,7 +84,7 @@ export function recapView(view, period) {
         ${card(t.movies.toLocaleString(), firstTimes ? `films · ${firstTimes} new to you` : 'films', delta(t.movies, prev.entries ? prev.movies : null))}
         ${t.episodes || prev.episodes ? card(t.episodes.toLocaleString(), `episodes of ${plural(t.shows, 'show')}`, delta(t.episodes, prev.entries ? prev.episodes : null)) : ''}
       </div>
-      ${films.length ? `<section class="rv-card wide"><span>Every film this month</span><div class="row-scroll">${films.map((w) => { const m = s.movies[w.movieId] || { title: 'Unknown' }; const sc = db.score(w.rating || s.library[w.movieId]?.rating); return `<a class="mini" href="${linkFor(w.movieId)}">${poster(m.posterPath, m.title)}<span class="mini-meta">${sc ? stars(sc, { size: 'sm' }) : ''}<span class="muted">${fmtDate(w.date)}</span></span></a>`; }).join('')}</div></section>` : ''}
+      ${films.length ? `<section class="rv-card wide"><span>Every film this month</span><div class="row-scroll">${films.map((w) => { const m = s.movies[w.movieId] || { title: 'Unknown' }; const sc = db.score(db.watchRating(w)); return `<a class="mini" href="${linkFor(w.movieId)}">${poster(m.posterPath, m.title)}<span class="mini-meta">${sc ? stars(sc, { size: 'sm' }) : ''}<span class="muted">${fmtDate(w.date)}</span></span></a>`; }).join('')}</div></section>` : ''}
       ${r.topRated[0] ? card(esc(name(r.topRated[0].key)), `was the best thing you watched, ${fmtScore(r.topRated[0].rating)}/10`) : ''}
       ${binge ? card(esc(name(binge.key)), `was your big show: ${plural(binge.eps, 'episode')}, ${hoursText(binge.minutes)}`) : ''}
       <div class="rv-grid">

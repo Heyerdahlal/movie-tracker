@@ -43,7 +43,7 @@ export function diaryCsv() {
   for (const w of [...s.watches].sort(db.byDateDesc)) {
     const m = s.movies[w.movieId] || {};
     const tv = db.isTv(w.movieId);
-    rows.push([w.date || '', tv ? 'Show' : 'Movie', m.title || '', m.year || '', tv ? w.season : '', tv ? w.eps : '', db.score(w.rating) ?? '', ctx.summary(w) || '', w.note || '']);
+    rows.push([w.date || '', tv ? 'Show' : 'Movie', m.title || '', m.year || '', tv ? w.season : '', tv ? w.eps : '', db.score(db.watchRating(w)) ?? '', ctx.summary(w) || '', w.note || '']);
   }
   return csv(rows);
 }

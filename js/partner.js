@@ -207,6 +207,7 @@ function row(keys) {
 }
 
 function diaryRows(watches, limit = 0) {
+  const rating = (w) => db.watchRating(w, log());
   const list = [...watches].sort(db.byDateDesc).slice(0, limit || undefined);
   return `<ul class="watch-list">${list.map((w) => {
     const m = snap(w.movieId) || { title: 'Unknown' };
@@ -214,7 +215,7 @@ function diaryRows(watches, limit = 0) {
     return `<li><a class="watch-row" href="${linkFor(w.movieId)}">
       <span class="date">${fmtDate(w.date)}</span>
       <span class="t">${esc(m.title)}${tv ? ` <span class="muted">${epLabel(w.season, w.eps)}</span>` : ''}</span>
-      ${w.rating ? stars(db.score(w.rating), { size: 'sm' }) : ''}
+      ${rating(w) ? stars(db.score(rating(w)), { size: 'sm' }) : ''}
     </a></li>`;
   }).join('')}</ul>`;
 }
