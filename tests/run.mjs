@@ -1105,6 +1105,98 @@ await test('log it too: no card for what you already have, and none bounces back
   await a.close();
 });
 
+// ---- One rating everywhere ------------------------------------------------------------
+
+const rateOnPage = async (page, n) => { await page.click(`#status .star[data-star="${n}"]`); await page.waitForTimeout(250); };
+const filmLine = (page, title) => page.evaluate((t) => [...document.querySelectorAll('.diary-row, .watch-row, a.mini')].filter((e) => e.innerText.includes(t) || e.querySelector(`[alt*="${t}"], [title*="${t}"]`) || e.innerHTML.includes(t)).map((e) => e.innerText.replace(/\s+/g, ' ')).join(' | '), title);
+
+await test('ratings: rating a film on its page shows in the diary, on Home and in the recap', async () => {
+  const a = await open({ hash: '#/movie/5' });
+  await a.page.waitForSelector('#status .star');
+  await a.page.evaluate(async () => { const db = await import('/js/db.js'); const w = db.getState().watches.find((x) => x.id === 'w2'); w.rating = null; }); // logged without a rating
+  await rateOnPage(a.page, 9);
+  const now = await a.page.evaluate(async () => { const db = await import('/js/db.js'); return db.score(db.getEntry('5').rating); });
+  assert(now >= 8.5, `the page should have saved a new rating: ${now}`);
+  assert((await a.page.$eval('#history', (e) => e.innerText)).includes(String(now)), 'the diary list on the film page');
+  for (const hash of ['#/diary', '#/']) {
+    await go(a.page, hash);
+    const line = await filmLine(a.page, 'Dune');
+    assert(new RegExp(`★\\s*${now}(?!\\d)`).test(line), `${hash} should show ${now}: ${line}`);
+  }
+  const csv = await a.page.evaluate(async () => (await import('/js/export.js')).diaryCsv());
+  assert(new RegExp(`Dune.*${now}`).test(csv), 'the diary download');
+  noErrors(a.errors, 'rating everywhere');
+  await a.close();
+});
+
+await test('ratings: a rewatch updates every entry, a note edit keeps the rating, clearing and undo work', async () => {
+  const a = await open({ hash: '#/diary' });
+  const film = () => a.page.evaluate(async () => { const db = await import('/js/db.js'); return { film: db.getEntry('1').rating, diary: db.watchesFor('1').map((w) => db.watchRating(w)) }; });
+  await a.page.evaluate(async () => { const db = await import('/js/db.js'); db.addWatch({ movieId: '1', date: '2025-01-01', rating: 3 }); });
+  let r = await film();
+  assert(r.film === 3 && r.diary.every((x) => x === 3), `all entries follow the rewatch: ${JSON.stringify(r)}`);
+  await press(a.page, '[data-watch="w3"]');
+  await a.page.fill('#modal textarea', 'Still great');
+  await press(a.page, '#modal button[type=submit]');
+  r = await film();
+  assert(r.film === 3, `editing a note on an old entry must not bring back its old rating: ${r.film}`);
+  await press(a.page, '[data-watch="w3"]');
+  await press(a.page, '#clearRating');
+  await press(a.page, '#modal button[type=submit]');
+  r = await film();
+  assert(r.film === null && r.diary.every((x) => x === null), `clearing clears it everywhere: ${JSON.stringify(r)}`);
+  await press(a.page, '#toast button');
+  r = await film();
+  assert(r.film === 3 && r.diary.every((x) => x === 3), `Undo brings it back: ${JSON.stringify(r)}`);
+  noErrors(a.errors, 'rewatch rating');
+  await a.close();
+});
+
+await test('ratings: the latest rating wins between devices, and an episode rating stays its own', async () => {
+  const a = await open();
+  const out = await a.page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    const base = JSON.parse(JSON.stringify(db.getState()));
+    const phone = JSON.parse(JSON.stringify(base)), laptop = JSON.parse(JSON.stringify(base));
+    Object.assign(phone.library['5'], { rating: 2.5, ratedAt: '2099-01-01T10:00:00Z', updatedAt: '2099-01-01T10:00:00Z' });
+    Object.assign(laptop.library['5'], { fav: '2099-01-01T11:00:00Z', updatedAt: '2099-01-01T11:00:00Z' });
+    const m = [db.merge(phone, laptop), db.merge(laptop, phone)].map((s) => s.library['5']);
+    const ep = db.addEpisodeWatch({ showId: 'tv:10', season: 1, episodes: [11], date: '2026-01-01', rating: 2 });
+    return { m, ep: db.watchRating(ep), show: db.getEntry('tv:10').rating };
+  });
+  assert(out.m.every((e) => e.rating === 2.5 && e.fav), `rating and favourite both kept: ${JSON.stringify(out.m)}`);
+  assert(out.ep === 2 && out.show === 4.5, JSON.stringify(out));
+  await a.close();
+});
+
+await test('ratings: a secret rating shows as waiting in your diary, and a newer open one is not overwritten', async () => {
+  const a = await open({ partner: true, hash: '#/diary' });
+  await a.page.waitForFunction(async () => !!(await import('/js/partner.js')).log(), null, { timeout: 10000 });
+  await a.page.evaluate(async () => {
+    const db = await import('/js/db.js');
+    const date = new Date().toISOString().slice(0, 10);
+    db.addWatch({ movieId: '4', date, with: ['Anne'] });
+    (await import('/js/match.js')).setSecret('4', date, 4);
+  });
+  await a.page.waitForTimeout(200);
+  assert(/🤫 8\/10/.test(await filmLine(a.page, 'Amélie')), `diary: ${await filmLine(a.page, 'Amélie')}`);
+  await go(a.page, '#/movie/4');
+  await a.page.waitForSelector('#status .star');
+  assert(/rated this 8\/10 in secret/.test(await text(a.page)), 'the film page says so too');
+  const r = await a.page.evaluate(async () => {
+    const db = await import('/js/db.js'), partner = await import('/js/partner.js'), match = await import('/js/match.js');
+    await new Promise((ok) => setTimeout(ok, 20));
+    db.setRating('4', 3);
+    const date = new Date().toISOString().slice(0, 10);
+    partner.log().couple = { blind: { x: { key: '4', date, r: 5, at: new Date().toISOString() } } };
+    match.applyReveals();
+    return { rating: db.getEntry('4').rating, applied: Object.values(db.getCouple('blind'))[0].applied };
+  });
+  assert(r.rating === 3 && r.applied, JSON.stringify(r));
+  noErrors(a.errors, 'secret rating');
+  await a.close();
+});
+
 await test('hand-picked lists never put a film in two lists', async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-lists.mjs')], { cwd: ROOT, stdio: 'pipe' });

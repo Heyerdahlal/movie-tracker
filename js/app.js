@@ -76,6 +76,14 @@ function route() {
 db.onChange(() => current?.refresh?.());
 window.addEventListener('hashchange', route);
 
+// The rating on one of your diary entries, or your secret one while it waits.
+function watchStars(w) {
+  const secret = match.waitingRating(w);
+  if (secret) return `<span class="tag" title="Secret until ${esc(partner.name())} rates it too">🤫 ${fmtScore(db.score(secret))}/10</span>`;
+  const r = db.watchRating(w);
+  return r ? stars(db.score(r), { size: 'sm' }) : '';
+}
+
 // ---- Home ------------------------------------------------------------------
 
 function statTiles() {
@@ -241,7 +249,7 @@ function home(view) {
           const m = s.movies[w.movieId] || { title: 'Unknown' };
           const tv = db.isTv(w.movieId);
           return `<a class="mini" href="${linkFor(w.movieId)}">${poster(m.posterPath, m.title)}
-            <span class="mini-meta">${tv ? `<span>${epLabel(w.season, w.eps)}</span>` : w.rating ? stars(db.score(w.rating), { size: 'sm' }) : '<span class="muted">No rating</span>'}<span class="muted">${fmtDate(w.date)}</span></span></a>`;
+            <span class="mini-meta">${tv ? `<span>${epLabel(w.season, w.eps)}</span>` : watchStars(w) || '<span class="muted">No rating</span>'}<span class="muted">${fmtDate(w.date)}</span></span></a>`;
         }).join('')}</div>
       </section>` : ''}`,
       coming: () => `${soon.length ? `<section>
@@ -514,6 +522,7 @@ function movie(view, id) {
         <button type="button" class="btn ${e.watchlist ? 'on' : ''}" id="wlBtn" aria-pressed="${!!e.watchlist}">${e.watchlist ? '✓ Watchlist' : '+ Watchlist'}</button>
         ${favs.button(String(id))}
       </div>
+      ${match.titleSecret(String(id))}
       ${watchnote.panel(String(id))}
       ${lists.listChips(String(id))}
       ${order.titleLine(String(id))}
@@ -551,7 +560,7 @@ function movie(view, id) {
     hist.innerHTML = ws.length ? `<h2>Your diary</h2><ul class="watch-list">${ws.map((w, i) => `
       <li><button type="button" class="watch-row" data-watch="${w.id}">
         <span class="date">${fmtDate(w.date)}</span>
-        ${w.rating ? stars(db.score(w.rating), { size: 'sm' }) : ''}
+        ${watchStars(w)}
         ${i < ws.length - 1 || e.seen ? '<span class="tag">Rewatch</span>' : ''}
         ${ctx.summary(w) ? `<span class="ctx-line">${esc(ctx.summary(w))}</span>` : ''}
         ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
@@ -587,7 +596,7 @@ function undoEdit(old) {
 function openLog(m, existing = null, from = null) {
   const id = String(m.id);
   const priorWatched = db.isWatched(id) && !existing;
-  let rating = db.score(existing ? existing.rating : db.getEntry(id)?.rating); // out of 10 while editing
+  let rating = db.score(existing ? db.watchRating(existing) : db.getEntry(id)?.rating); // out of 10 while editing
   modal.innerHTML = `
     <form method="dialog" class="log-form">
       <header><h2>${from ? esc(from.title) : existing ? 'Edit diary entry' : priorWatched ? 'Log a rewatch' : 'Log a watch'}</h2>
@@ -638,8 +647,9 @@ function openLog(m, existing = null, from = null) {
     if (!date) return;
     if (existing) {
       const before = db.captureEntry(id);
+      const old = { ...existing }; // saving changes the entry itself
       db.updateWatch(existing.id, { date, rating: db.toStored(rating), note: fd.get('note'), ...ctx.read(form) });
-      toast('Diary entry updated', () => { undoEdit(existing); db.restoreEntry(id, before); });
+      toast('Diary entry updated', () => { undoEdit(old); db.restoreEntry(id, before); });
     } else {
       if (m.fetchedAt) db.saveMovie(m);
       else if (from) db.saveMovieLite(m);
@@ -1025,8 +1035,9 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
       const date = form.elements.date.value;
       if (!date) return;
       if (existing) {
+        const old = { ...existing }; // saving changes the entry itself
         db.updateWatch(existing.id, { date, rating: db.toStored(rating), note: form.elements.note.value, season: n, eps: db.toRanges(nums), ...ctx.read(form) });
-        toast('Diary entry updated', () => undoEdit(existing));
+        toast('Diary entry updated', () => undoEdit(old));
       } else {
         const w = db.addEpisodeWatch({ showId: key, season: n, episodes: nums, date, rating: db.toStored(rating), note: form.elements.note.value, ...ctx.read(form) });
         const unanswer = partnerEntry?.saved(w);
@@ -1085,7 +1096,7 @@ function diary(view, _, params) {
             <span class="day">${parseDate(w.date).getDate()}</span>
             ${poster(m.posterPath, m.title, 'w92', 'poster tiny')}
             <span class="diary-text"><b>${esc(m.title)}</b> <span class="muted">${tv ? esc(epLabel(w.season, w.eps)) : esc(m.year)}</span>
-              <span class="diary-meta">${tv ? '<span class="tag tv">TV</span>' : ''}${w.rating ? stars(db.score(w.rating), { size: 'sm' }) : ''}${rewatch.has(w.id) ? '<span class="tag">Rewatch</span>' : ''}</span>
+              <span class="diary-meta">${tv ? '<span class="tag tv">TV</span>' : ''}${watchStars(w)}${rewatch.has(w.id) ? '<span class="tag">Rewatch</span>' : ''}</span>
               ${ctx.summary(w) ? `<span class="ctx-line">${esc(ctx.summary(w))}</span>` : ''}
               ${w.note ? `<span class="note">${esc(w.note)}</span>` : ''}
             </span>
