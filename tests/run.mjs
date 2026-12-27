@@ -1036,72 +1036,63 @@ async function theyLog(a, watches, { answers = {}, myName = 'Sam' } = {}) {
 const theirWatch = (id, movieId, date, extra = {}) => { const now = new Date().toISOString(); return { id, movieId, date, rating: 5, note: 'their note', createdAt: now, updatedAt: now, source: 'app', with: ['Sam'], ...extra }; };
 const formState = (page) => page.evaluate(() => { const d = document.querySelector('#modal'); if (!d.open) return null; const f = d.querySelector('form'); return { text: d.innerText, date: f.elements.date.value, from: f.elements.from?.value, to: f.elements.to?.value, service: f.elements.service.value, where: f.elements.where.value, with: [...f.querySelectorAll('input[name=with]:checked')].map((x) => x.value), rated: !!d.querySelector('.star.full') }; });
 
-await test('log it too: asks when your partner logs a film with you, with their date filled in, however old', async () => {
+const press = async (page, sel) => { await page.click(sel); await page.waitForTimeout(250); };
+
+await test('log it too: a small card on Home, and the form it opens matches theirs apart from the rating', async () => {
   const a = await open({ partner: true });
   // An evening from years ago that they only logged now, with someone else there too.
   await theyLog(a, [theirWatch('p9', '4', '2016-02-14', { service: 'Netflix', where: 'home', with: ['Sam', 'Ida'] })]);
-  let f = await formState(a.page);
-  assert(f, 'the prompt should open by itself on Home');
+  assert(!(await formState(a.page)), 'nothing opens by itself');
+  if (process.env.SHOT) await (await a.page.$('#coupleInbox')).screenshot({ path: process.env.SHOT });
+  await press(a.page, '[data-log-too]');
+  const f = await formState(a.page);
   assert(f.date === '2016-02-14' && f.service === 'Netflix' && f.where === 'home', `filled in: ${JSON.stringify(f)}`);
   assert(f.with.join() === 'Anne,Ida', `with: ${f.with}`);
   assert(/Watched with Anne/.test(f.text) && /Amélie/.test(f.text) && !f.rated && !/their note/.test(f.text), f.text);
-  if (process.env.SHOT) await a.page.screenshot({ path: process.env.SHOT });
-  await a.page.click('#modal button[type=submit]');
-  await waitCloud(a.gh, 'reel-log.json', (l) => l.watches.some((w) => w.movieId === '4' && w.date === '2016-02-14' && w.with.includes('Anne')) && l.couple.answers['w:p9'].status === 'logged');
-  await a.page.waitForTimeout(600);
-  assert(!(await formState(a.page)) && !(await a.page.$('[data-log-too]')), 'nothing left to ask');
+  await press(a.page, '#modal #cancel');
+  assert(await a.page.$('[data-log-too]'), 'Cancel leaves the card');
+  await press(a.page, '[data-log-too]');
+  await press(a.page, '#modal button[type=submit]');
+  assert(!(await a.page.$('[data-log-too]')), 'logged, so gone from Home');
+  await waitCloud(a.gh, 'reel-log.json', (l) => l.watches.some((w) => w.movieId === '4' && w.date === '2016-02-14' && w.where === 'home' && w.with.includes('Anne')) && l.couple.answers['w:p9'].status === 'logged');
   noErrors(a.errors, 'log it too');
   await a.close();
 });
 
-await test('log it too: "Not now" keeps it on Home without asking again, "Not me" hides it, Undo restores it', async () => {
+await test('log it too: Undo brings the card back after saving and after "Not me"', async () => {
   const a = await open({ partner: true });
-  const entry = theirWatch('p9', '4', '2020-05-05');
-  await theyLog(a, [entry]);
-  await a.page.click('#modal #cancel');
-  await a.page.waitForTimeout(200);
-  await theyLog(a, [entry]);
-  assert(!(await formState(a.page)), 'should not ask twice');
-  await a.page.click('[data-log-too]');
-  await a.page.waitForTimeout(200);
-  assert((await formState(a.page)).date === '2020-05-05', 'the Home button opens the same form');
-  await a.page.click('#modal button[type=submit]');
-  await a.page.waitForTimeout(200);
-  assert(!(await a.page.$('[data-log-too]')), 'logged, so gone from Home');
-  await a.page.click('#toast button');
-  await a.page.waitForTimeout(200);
-  assert(await a.page.$('[data-log-too]'), 'Undo puts it back on Home');
-  assert(!(await formState(a.page)), 'but does not ask again');
-  await a.page.click('[data-log-too]');
-  await a.page.waitForTimeout(200);
-  await a.page.click('#modal #notMe');
-  await a.page.waitForTimeout(200);
+  await theyLog(a, [theirWatch('p9', '4', '2020-05-05')]);
+  await press(a.page, '[data-log-too]');
+  await press(a.page, '#modal button[type=submit]');
+  await press(a.page, '#toast button');
+  assert(await a.page.$('[data-log-too]'), 'Undo after saving');
+  await press(a.page, '[data-skip-together]');
   assert(!(await a.page.$('[data-log-too]')), 'Not me hides it');
-  await a.page.click('#toast button');
-  await a.page.waitForTimeout(200);
-  assert(await a.page.$('[data-log-too]'), 'and Undo restores it');
-  noErrors(a.errors, 'not now');
+  await press(a.page, '#toast button');
+  assert(await a.page.$('[data-log-too]'), 'Undo after Not me');
+  noErrors(a.errors, 'undo');
   await a.close();
 });
 
-await test('log it too: episodes from one evening are one question, several titles come one after another', async () => {
+await test('log it too: one evening of episodes is one card, and Home shows three cards at most', async () => {
   const a = await open({ partner: true });
   const ep = (id, eps) => theirWatch(id, 'tv:10', '2024-03-02', { kind: 'tv', season: 1, eps });
-  await theyLog(a, [ep('e1', '11'), ep('e2', '12'), ep('e3', '14'), theirWatch('p9', '4', '2020-05-05')]);
-  let f = await formState(a.page);
-  assert(/1 of 2/.test(f.text) && f.date === '2024-03-02' && f.from === '11' && f.to === '14', JSON.stringify(f));
-  await a.page.click('#modal button[type=submit]');
-  await a.page.waitForTimeout(900);
-  f = await formState(a.page);
-  assert(f && /Amélie/.test(f.text) && f.date === '2020-05-05', `next one: ${JSON.stringify(f)}`);
+  await theyLog(a, [ep('e1', '11'), ep('e2', '12'), ep('e3', '14'), ...[1, 2, 3, 4].map((i) => theirWatch(`q${i}`, '4', `201${i}-05-05`))]);
+  assert((await a.page.$$('#coupleInbox [data-log-too]')).length === 3, 'three cards');
+  assert(/2 more/.test(await a.page.$eval('#coupleInbox', (e) => e.innerText)), 'the rest behind a link');
+  await press(a.page, '[data-log-too]');
+  const f = await formState(a.page);
+  assert(f.date === '2024-03-02' && f.from === '11' && f.to === '14', JSON.stringify(f));
+  await press(a.page, '#modal button[type=submit]');
   const eps = await a.page.evaluate(async () => (await import('/js/db.js')).getState().watches.find((w) => w.date === '2024-03-02').eps);
   assert(eps === '11-12,14', `episodes ${eps}`);
-  await a.page.click('#modal #cancel');
+  await go(a.page, '#/together/recs');
+  assert((await a.page.$$('[data-log-too]')).length === 4, 'all of them on the You & Anne page');
   noErrors(a.errors, 'episodes together');
   await a.close();
 });
 
-await test('log it too: no question for what you already have, and none bounces back if the date was changed', async () => {
+await test('log it too: no card for what you already have, and none bounces back if the date was changed', async () => {
   const a = await open({ partner: true });
   const mine = sampleLog().watches.find((w) => w.id === 'w1');
   await theyLog(a, [
@@ -1109,14 +1100,7 @@ await test('log it too: no question for what you already have, and none bounces 
     theirWatch('p2', '1', '2019-06-01'),                    // their copy of w1, with another date
     theirWatch('p3', '4', '2020-05-05', { with: ['Ida'] }), // without you
   ], { answers: { 'w:w1': { status: 'logged', mine: 'p2', updatedAt: new Date().toISOString() } } });
-  assert(!(await formState(a.page)) && !(await a.page.$('[data-log-too]')), 'nothing to ask');
-  // Not while you're somewhere else in the app.
-  await go(a.page, '#/movie/4');
-  await theyLog(a, [theirWatch('p9', '4', '2020-05-05')]);
-  assert(!(await formState(a.page)), 'only on Home');
-  await go(a.page, '#/');
-  await a.page.waitForTimeout(300);
-  assert(await formState(a.page), 'asks once you are back on Home');
+  assert(!(await a.page.$('[data-log-too]')), 'nothing to ask');
   noErrors(a.errors, 'already logged');
   await a.close();
 });

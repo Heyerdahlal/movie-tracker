@@ -599,9 +599,9 @@ function openLog(m, existing = null, from = null) {
       <label>Note <textarea name="note" rows="3" placeholder="What you thought (optional)">${esc(existing?.note || '')}</textarea></label>
       ${!existing && !from && !db.isWatched(id) ? `<p class="muted small">Don't remember when you saw it? <button type="button" class="link" id="justSeen">Mark as seen without a date</button></p>` : ''}
       <footer>
-        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : from ? '<button type="button" class="link" id="notMe">Not me</button>' : ''}
+        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn" value="cancel" id="cancel">${from ? 'Not now' : 'Cancel'}</button>
+        <button type="button" class="btn" value="cancel" id="cancel">Cancel</button>
         <button type="submit" class="btn primary">Save</button>
       </footer>
     </form>`;
@@ -624,7 +624,6 @@ function openLog(m, existing = null, from = null) {
     toast(`Counted as seen · ${plural(db.counts().moviesSeen, 'movie')}`, () => db.restoreEntry(id, before));
   };
   match.bindSecretHint(form);
-  if (from) modal.querySelector('#notMe').onclick = from.notMe;
   const del = modal.querySelector('#del');
   if (del) del.onclick = () => {
     const copy = { ...existing };
@@ -963,9 +962,9 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
       <div id="ctxBox">${ctx.fields(start, key)}</div>
       <label id="noteLabel">Note <textarea name="note" rows="2" placeholder="Optional">${esc(existing?.note || '')}</textarea></label>
       <footer>
-        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : partnerEntry ? '<button type="button" class="link" id="notMe">Not me</button>' : ''}
+        ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}
         <span class="spacer"></span>
-        <button type="button" class="btn" id="cancel">${partnerEntry ? 'Not now' : 'Cancel'}</button>
+        <button type="button" class="btn" id="cancel">Cancel</button>
         <button type="submit" class="btn primary">Save</button>
       </footer>
     </form>`;
@@ -1003,7 +1002,6 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
   ctx.bind(form);
   modal.querySelector('#clearRating').onclick = () => { rating = null; paintStars(); };
   modal.querySelector('#cancel').onclick = () => modal.close();
-  if (partnerEntry) modal.querySelector('#notMe').onclick = partnerEntry.notMe;
   const del = modal.querySelector('#del');
   if (del) del.onclick = () => {
     const copy = { ...existing };
@@ -1673,21 +1671,13 @@ sync.onSettings(() => {
 
 // ---- Start -----------------------------------------------------------------
 
-// Your partner logged something you watched together: ask you to log it too.
-// Only on Home, when nothing else is open or being typed, and once your own log
-// is up to date (you may have logged it already on another device).
+// The log forms, for "Log it too" on something your partner logged with you.
 couple.useForms({ film: (m, from) => openLog(m, null, from), episodes: (m, from) => openEpisodeLog(m, { from }) });
-couple.askWhen(() => current?.name === 'home' && !modal.open && document.visibilityState === 'visible'
-  && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && sync.getStatus().state !== 'syncing');
 
 await db.load();
 route();
 sync.start();
 partner.start();
-
-partner.onUpdate(() => setTimeout(couple.askLogToo, 0));
-sync.onStatus((st) => { if (st.state !== 'syncing') setTimeout(couple.askLogToo, 0); });
-window.addEventListener('hashchange', () => setTimeout(couple.askLogToo, 0));
 
 // The other person's log arrived or changed: redraw where it shows.
 partner.onUpdate(() => {

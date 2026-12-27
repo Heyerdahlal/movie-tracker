@@ -11,8 +11,7 @@
 //   couple.answers[id]  what you did with something of theirs: "r:<recId>" for
 //                       one of their recommendations ("added", "seen", "no"),
 //                       "w:<watchId>" for one of their watched-together entries
-//                       ("logged", with mine = your entry's id; "skip"; or
-//                       "later": don't pop up again, but keep it on Home).
+//                       ("logged", with mine = your entry's id; "skip").
 //   couple.goals[year]  a shared goal: { titles, films, episodes }. titles =
 //                       films and seasons finished together; episodes is no
 //                       longer offered but kept if saved earlier. The newest of the
@@ -20,8 +19,8 @@
 //   couple.services.ours  { names: [...] } streaming services you have.
 //
 // "Watched together" needs nothing new: a diary entry with their name under
-// "With" counts. When they log one with your name, your app asks you to log it
-// too, with their date, place and service filled in.
+// "With" counts. When they log one with your name, a small card on Home asks
+// if you want to log it too, with their date, place and service filled in.
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
@@ -140,53 +139,28 @@ async function titleFor(key) {
 }
 
 // Open the log form for one of their entries, filled in to match it.
-// asked: it popped up by itself (place = "1 of 3"), so closing it means "not now".
-async function openLogToo(w, { asked = false, place = '' } = {}) {
+async function openLogToo(w) {
   const m = await titleFor(w.movieId);
-  if (!m) { if (!asked) toast("Couldn't load that title"); return false; }
-  if (modal.open || (asked && !canAsk())) return false;
+  if (!m) { toast("Couldn't load that title"); return; }
+  if (modal.open) return;
   const me = partner.selfName();
-  let outcome = '';
   const from = {
     date: w.date, season: w.season, eps: w.eps, where: w.where || '', service: w.service || '',
     with: [partner.name(), ...(w.with || []).filter((n) => !sameName(n, me))],
     title: `Watched with ${partner.name()}`,
-    text: `${partner.name()} logged this${place ? ` (${place})` : ''}. The date is filled in to match theirs. Add your own rating.`,
+    text: `${partner.name()} logged this. The date, place and company are filled in to match. The rating is yours.`,
     // Called with your new entry. Returns what Undo should also do.
     saved(mine) {
-      outcome = 'logged';
       answerTogether(w.ids, { status: 'logged', mine: mine.id });
-      return () => answerTogether(w.ids, { status: 'later' });
+      return () => answerTogether(w.ids, { status: '' });
     },
-    notMe() { outcome = 'skip'; quietUntil = Date.now() + 5200; modal.close(); skipTogether(w.ids); },
   };
   (db.isTv(w.movieId) ? forms.episodes : forms.film)(m, from);
-  if (asked) modal.addEventListener('close', () => {
-    if (outcome) { setTimeout(askLogToo, outcome === 'skip' ? 5300 : 400); return; }
-    answerTogether(pendingTogether().flatMap((x) => x.ids), { status: 'later' });
-  }, { once: true });
-  return true;
 }
 
 function skipTogether(ids) {
   answerTogether(ids, { status: 'skip' });
-  toast('Hidden', () => answerTogether(ids, { status: 'later' }));
-}
-
-// Ask by itself on Home, once per entry. "Not now" is remembered on all your
-// devices, and the entry stays on Home under "From <name>".
-let canAsk = () => false;
-export const askWhen = (fn) => { canAsk = fn; };
-let asking = false;
-let quietUntil = 0; // leaves room to press Undo after "Not me"
-export async function askLogToo() {
-  if (asking || !forms || Date.now() < quietUntil || !canAsk()) return;
-  const answers = db.getCouple('answers');
-  const fresh = pendingTogether().filter((w) => w.ids.some((id) => answers['w:' + id]?.status !== 'later'));
-  if (!fresh.length) return;
-  asking = true;
-  try { await openLogToo(fresh[0], { asked: true, place: fresh.length > 1 ? `1 of ${fresh.length}` : '' }); }
-  finally { asking = false; }
+  toast('Hidden', () => answerTogether(ids, { status: '' }));
 }
 
 // ---- Recommendations ---------------------------------------------------------------
@@ -308,12 +282,13 @@ function inboxCards(limit = 20) {
   return `<ul class="alert-list">${[...pend.map(pRow), ...recs.map(rRow)].slice(0, limit).join('')}</ul>`;
 }
 
-// Home: things waiting for you from them.
+// Home: things waiting for you from them. Only a few at a time, so it stays small.
+const HOME_CARDS = 3;
 export function homeSection() {
   if (!partner.isOn() || !theirs()) return '';
   const n = inboxCount();
   if (!n) return '';
-  return `<section class="alerts" id="coupleInbox"><div class="section-head"><h2>From ${who()} <span class="count">${n}</span></h2><a href="#/together/recs">All</a></div>${inboxCards(6)}</section>`;
+  return `<section class="alerts" id="coupleInbox"><div class="section-head"><h2>From ${who()} <span class="count">${n}</span></h2><a href="#/together/recs">All</a></div>${inboxCards(HOME_CARDS)}${n > HOME_CARDS ? `<p class="small"><a href="#/together/recs">${plural(n - HOME_CARDS, 'more', 'more')}</a></p>` : ''}</section>`;
 }
 
 // ---- Taste match ---------------------------------------------------------------------
@@ -776,7 +751,7 @@ function statsTab() {
       <span class="tile"><b>${f.months.size}</b><span>months with a movie night</span></span>
     </section>
     ${goalBox(f)}
-    ${!f.all.length ? `<section class="empty-hero"><p>When you log a watch, tick <b>${name}</b> under “With”. It counts here, and ${name} gets asked to log it too, with the same date filled in.</p></section>` : `
+    ${!f.all.length ? `<section class="empty-hero"><p>When you log a watch, tick <b>${name}</b> under “With”. It counts here, and ${name} gets asked to log it too, with the same details filled in.</p></section>` : `
     <p class="muted small center">${first ? `First logged together: ${esc(metaOf(first.movieId).title)}, ${fmtDate(first.date)}.` : ''}</p>
     ${years.length > 1 ? `<section><h2>Films together by year</h2>${bars(years.map(([y, n]) => [y, n]).reverse(), 10)}</section>` : ''}
     ${f.genres.size ? `<section><h2>Your genres together</h2>${bars([...f.genres].map(([g, n]) => [esc(g), n]))}</section>` : ''}
