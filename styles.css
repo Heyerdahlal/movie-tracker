@@ -1149,3 +1149,15 @@ body.festive::before {
 .rate-chip { margin-top: 6px; }
 .test-report { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.85rem; max-height: 320px; overflow: auto; }
 .layout-extra { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0 18px; }
+
+/* Log episodes: whole season, rest of season */
+.ep-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.ep-quick:empty { display: none; }
+
+/* Person page: who's next */
+.next-people { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+@media (min-width: 720px) { .next-people { grid-template-columns: 1fr 1fr; } }
+.next-people a { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; color: inherit; text-decoration: none; }
+.next-people img, .next-people .no-photo { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; background: var(--line); }
+.next-people b, .next-people .small { display: block; }
+#whosNext section { margin-top: 24px; }

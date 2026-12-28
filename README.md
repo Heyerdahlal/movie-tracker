@@ -63,6 +63,11 @@ be rated fairly.
   actors, the Top 250 movies or Top 100 shows and see progress bars.
 - **Lists** (Library → Lists): tags and custom lists, added from any title.
 
+Person pages can hide what you've seen and sort by best known first. **Who's
+next?** at the bottom suggests people from your log with plenty left to tick,
+ranked by `ranked()` in `js/people.js`: recent dated watches and your ratings
+weigh more than a bare count. Picked for you uses the same order.
+
 ## Themed collections and badges
 
 - **Suggested collections** (Library → Collections): about 80 themed ideas,
