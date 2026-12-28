@@ -206,6 +206,7 @@ export const POOL = [
 // Only used when so many squares aren't doable that a board would have gaps.
 // They can always be done, and the two boards get different numbers.
 const FILL = Array.from({ length: 140 }, (_, i) => ({ id: `y:f:${i}`, group: 'big', kind: 'any', icon: '🏁', text: `Finish ${6 + i * 3} titles (films or seasons)`, of: 'finish', need: 6 + i * 3 })).filter((x) => x.need !== 150);
+export const isFill = (x) => x.id.startsWith('y:f:');
 const BY_ID = new Map([...POOL, ...FILL].map((x) => [x.id, x]));
 
 export const GROUPS = { mine: 'From what you usually watch', together: 'Together', big: 'Milestones', count: 'Stacks of films', country: 'Around the world', director: 'Directors', era: 'Back in time', theme: 'Themes', title: 'Title hunt', spot: 'Spot it on screen' };

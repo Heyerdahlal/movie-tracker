@@ -3,6 +3,7 @@
 // { order: [ids], hidden: [ids] }. Sections added in later versions show up in
 // their default place.
 
+import * as tonight from './tonight.js';
 import { app, esc, toast } from './ui.js';
 
 const KEY = 'homeLayout';
@@ -18,7 +19,7 @@ export const SECTIONS = [
   { id: 'recap', name: 'Monthly recap card' },
   { id: 'numbers', name: 'Your numbers' },
   { id: 'goal', name: 'Year goal' },
-  { id: 'watch', name: 'What to watch', note: 'Tonight, Recommended, Coming soon, Rewatch' },
+  { id: 'watch', name: 'What to watch', note: 'Tonight, Recommended, Coming soon' },
   { id: 'fun', name: 'Fun & games' },
   { id: 'more', name: 'More ways to log', note: 'Catch up, Collections, Badges, Lists' },
   { id: 'picks', name: 'Picked for you' },
@@ -65,12 +66,14 @@ export function layoutView(view) {
         <label class="check"><input type="checkbox" data-show="${id}" ${hidden.has(id) ? '' : 'checked'}> <span><b>${esc(by[id].name)}</b>${by[id].note ? `<span class="muted small"> · ${esc(by[id].note)}</span>` : ''}</span></label>
         <span class="layout-move"><button type="button" class="chip" data-up="${i}" aria-label="Move ${esc(by[id].name)} up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" class="chip" data-down="${i}" aria-label="Move ${esc(by[id].name)} down" ${i === order.length - 1 ? 'disabled' : ''}>↓</button></span>
       </li>`).join('')}</ol>
+      <label class="check layout-extra"><input type="checkbox" id="rewatchOn" ${tonight.rewatchOn() ? 'checked' : ''}> <span><b>Suggest rewatches</b><span class="muted small"> · untick to remove the Rewatch button and the "Time for a rewatch?" row from Home, on all your devices</span></span></label>
       <div class="row"><a class="btn primary" href="#/">Done</a><button type="button" class="btn" id="reset" ${isDefault() ? 'disabled' : ''}>Back to the standard Home</button></div>`;
     const save = (o, h) => { store({ order: o, hidden: [...h] }); render(); };
     app.querySelectorAll('[data-show]').forEach((c) => (c.onchange = () => { const h = new Set(hidden); if (c.checked) h.delete(c.dataset.show); else h.add(c.dataset.show); save(order, h); }));
     const swap = (i, j) => { const o = [...order]; [o[i], o[j]] = [o[j], o[i]]; save(o, hidden); app.querySelector(`[data-${j < i ? 'up' : 'down'}="${j}"]`)?.focus(); };
     app.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => { const i = Number(b.dataset.up); swap(i, i - 1); }));
     app.querySelectorAll('[data-down]').forEach((b) => (b.onclick = () => { const i = Number(b.dataset.down); swap(i, i + 1); }));
+    app.querySelector('#rewatchOn').onchange = (e) => { tonight.setRewatch(e.target.checked); toast(e.target.checked ? 'Rewatch suggestions are back' : 'No more rewatch suggestions on Home'); };
     app.querySelector('#reset').onclick = () => { try { localStorage.removeItem(KEY); } catch {} render(); toast('Home is back to standard'); };
   };
   view.refresh = null;

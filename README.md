@@ -37,6 +37,13 @@ streaks, day of week, genres, languages, decades, directors, actors, rating
 spread, most episodes, most rewatched, highest rated, milestones, and a
 year in review (`#/review/2026`). Undated "seen" items count in all time only.
 
+## Finding films in your log
+
+Library → Films has a search box and filters for genre, decade and rating
+(`js/films.js`). "Not rated" is just one of the rating choices, on purpose: the
+app never counts unrated films or asks for them, since an old watch often can't
+be rated fairly.
+
 ## Catching up, people and collections
 
 - **Catch up** (`#/browse`, also on Home and Search): the most watched films

@@ -46,6 +46,7 @@ import * as personality from './personality.js';
 import * as xmas from './xmas.js';
 import * as fun from './fun.js';
 import * as homeLayout from './homelayout.js';
+import * as films from './films.js';
 import { goalPanel, goalRows, bindGoals, goalYearToSet } from './goals.js';
 import * as goals from './goals.js';
 import { app, modal, esc, todayStr, parseDate, fmtDate, fmtMonth, fmtRuntime, plural, fmtHours, epLabel, linkFor, langTag, altTitle, poster, stars, fmtScore, bindStars, toast, keyMissingBanner, errorText, ensureSnapshot, ensureShow, trailerButton } from './ui.js';
@@ -216,7 +217,7 @@ function home(view) {
       </section>` : ''}`,
       nextup: () => `${cw.length ? `<section class="next-up">
         <div class="section-head"><h2>Next up <span class="count">${cw.length}</span></h2><a href="#/library/shows">Shows</a></div>
-        <p class="muted small">One tap logs the next episode for today.</p>
+        <p class="muted small">Tap Watched to log the next episode.</p>
         <div class="row-scroll">${cw.map(continueCard).join('')}</div>
       </section>` : ''}`,
       season: () => xmas.homeCard() + wrapped.homeCard(),
@@ -227,10 +228,10 @@ function home(view) {
       numbers: () => statTiles(),
       goal: () => goalPanel(year, { compact: true }),
       watch: () => `<nav class="quick" aria-label="What to watch">
-        <a href="#/tonight"><b>Tonight</b><span>One pick for your time and mood</span></a>
+        <a href="#/tonight" ${tonight.rewatchOn() ? '' : 'class="wide"'}><b>Tonight</b><span>One pick for your time and mood</span></a>
         <a href="#/recs"><b>Recommended</b><span>Based on your top ratings</span></a>
         <a href="#/calendar"><b>Coming soon</b><span>New films from people you follow</span></a>
-        <a href="#/rewatch"><b>Rewatch</b><span>Favourites you haven't seen in years</span></a>
+        ${tonight.rewatchOn() ? `<a href="#/rewatch"><b>Rewatch</b><span>Favourites you haven't seen in years</span></a>` : ''}
       </nav>`,
       fun: () => `<nav class="quick" aria-label="Fun"><a href="#/fun" class="wide"><b>Fun &amp; games</b><span>${esc(fun.homeLine())}</span></a></nav>`,
       more: () => `<nav class="quick" aria-label="More ways to log">
@@ -1137,7 +1138,7 @@ function bindMore(fn) {
   if (b) b.onclick = () => { const y = scrollY; fn(); scrollTo(0, y); };
 }
 
-function posterGrid(ids, { showRating = false, progress = false, providers = null, notes = false } = {}) {
+function posterGrid(ids, { showRating = false, progress = false, providers = null, notes = false, rate = false } = {}) {
   const s = db.getState();
   return `<ul class="grid">${ids.map((id) => {
     const m = s.movies[id] || { title: 'Unknown' };
@@ -1149,25 +1150,34 @@ function posterGrid(ids, { showRating = false, progress = false, providers = nul
       ${!p && showRating ? `<span class="grid-meta">${e.rating ? stars(db.score(e.rating), { size: 'sm' }) : ''}</span>` : ''}
       ${!p && tv && !showRating ? '<span class="grid-meta"><span class="tag tv">TV</span></span>' : ''}
       ${providers ? browseUi.providerLogos(providers.get(id)) : ''}
-      ${notes && (e.wlPriority || e.wlNote) ? `<span class="grid-note small">${e.wlPriority ? '<span class="tag must">★ Must see</span>' : ''}${e.wlNote ? `<span class="muted">${esc(e.wlNote)}</span>` : ''}</span>` : ''}</a></li>`;
+      ${notes && (e.wlPriority || e.wlNote) ? `<span class="grid-note small">${e.wlPriority ? '<span class="tag must">★ Must see</span>' : ''}${e.wlNote ? `<span class="muted">${esc(e.wlNote)}</span>` : ''}</span>` : ''}</a>${rate ? `<button type="button" class="chip rate-chip" data-rate="${esc(id)}" aria-label="Rate ${esc(m.title)}">Rate</button>` : ''}</li>`;
   }).join('')}</ul>`;
 }
-
-const SORTS = {
-  recent: 'Recently added',
-  title: 'Title',
-  rating: 'Your rating',
-  year: 'Release year',
-};
 
 const TABS = { films: 'Films', shows: 'Shows', favs: '♥ Favourites', watchlist: 'Watchlist', lists: 'Lists', collections: 'Collections' };
 
 function library(view, tab, params) {
   let shown = PAGE;
   tab = TABS[tab] ? tab : 'films';
-  let sort = params?.get('sort') || 'recent';
+  const ff = films.readFilters(params);
   let provs = null, provsLoading = false, svc = '';
   let favKind = params?.get('kind') || '', favSort = params?.get('sort') || 'added';
+  // Only the list is redrawn while typing, so the search box keeps its place.
+  const filmList = () => {
+    const ids = films.pick(ff);
+    const unrated = ff.rating === 'none';
+    if (!ids.length) return '<p class="muted center">No films match.</p>';
+    return `${films.isFiltered(ff) && !unrated ? `<p class="muted small" role="status">${plural(ids.length, 'film')}</p>` : ''}${posterGrid(ids.slice(0, shown), { showRating: !unrated, rate: unrated })}${unrated && ids.length > shown ? '<p class="center"><button type="button" class="btn" data-more>Show more</button></p>' : moreButton(ids.length - shown)}`;
+  };
+  const paintFilms = () => {
+    history.replaceState(null, '', films.hashFor(ff));
+    app.querySelector('#filmList').innerHTML = filmList();
+    bindFilmList();
+  };
+  const bindFilmList = () => {
+    bindMore(() => { shown += PAGE; paintFilms(); });
+    app.querySelectorAll('[data-rate]').forEach((b) => (b.onclick = () => films.openRate(b.dataset.rate)));
+  };
   const render = () => {
     let extra = null;
     const s = db.getState();
@@ -1179,24 +1189,10 @@ function library(view, tab, params) {
     const title = (id) => (s.movies[id]?.title || '').toLowerCase();
     let body = '';
     if (tab === 'films') {
-      const ids = [...db.watchedIds()];
-      // Latest logged time per film, worked out once (a long diary made this slow).
-      const lastAt = new Map();
-      for (const w of s.watches) if ((w.createdAt || '') > (lastAt.get(w.movieId) || '')) lastAt.set(w.movieId, w.createdAt);
-      const last = (id) => { const a = lastAt.get(id) || '', b = s.library[id]?.seenMarkedAt || ''; return a > b ? a : b; };
-      const cmp = {
-        recent: (a, b) => last(b).localeCompare(last(a)),
-        title: (a, b) => title(a).localeCompare(title(b)),
-        rating: (a, b) => (s.library[b]?.rating || 0) - (s.library[a]?.rating || 0) || title(a).localeCompare(title(b)),
-        year: (a, b) => (s.movies[b]?.year || '').localeCompare(s.movies[a]?.year || ''),
-      }[sort] || (() => 0);
-      ids.sort(cmp);
       const movieDiary = s.watches.filter((w) => !db.isTv(w.movieId)).length;
-      body = `<div class="toolbar">
-          <span class="muted small">${plural(movieDiary, 'diary entry', 'diary entries')} · ${plural(Object.entries(s.library).filter(([k, e]) => e.rating && !db.isTv(k)).length, 'rated', 'rated')}</span>
-          <label class="small">Sort <select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-        </div>
-        ${ids.length ? posterGrid(ids.slice(0, shown), { showRating: true }) + moreButton(ids.length - shown) : '<section class="empty-hero"><p>Every movie you’ve seen lands here, dated or not. Search for one and tap <b>Seen</b>.</p></section>'}`;
+      body = !c.moviesSeen ? '<section class="empty-hero"><p>Every movie you’ve seen lands here, dated or not. Search for one and tap <b>Seen</b>.</p></section>'
+        : `<p class="muted small">${plural(movieDiary, 'diary entry', 'diary entries')} · ${plural(Object.entries(s.library).filter(([k, e]) => e.rating && !db.isTv(k)).length, 'rated', 'rated')}</p>
+          ${films.controls(ff)}<div id="filmList">${filmList()}</div>`;
     } else if (tab === 'shows') {
       const all = [...db.showIds()].map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }));
       const isDrop = (x) => x.p.started && !x.p.finished && db.isDropped(x.key);
@@ -1243,15 +1239,21 @@ function library(view, tab, params) {
         browseUi.watchlistProviders(ids, (map) => { provs = map; provsLoading = false; if (!view.dead) render(); });
       }
     }
+    // A sync can redraw the page while you type: put the cursor back.
+    const typing = document.activeElement?.id === 'libQ' ? document.activeElement.selectionStart : null;
     app.innerHTML = `<h1>Library</h1>${tabs}${body}`;
-    bindMore(() => { shown += PAGE; render(); });
+    const box = app.querySelector('#libQ');
+    if (box) {
+      if (typing != null) { box.focus(); box.setSelectionRange(typing, typing); }
+      box.oninput = () => { ff.q = box.value; shown = PAGE; paintFilms(); };
+      app.querySelectorAll('[data-ff]').forEach((el) => (el.onchange = () => { ff[el.dataset.ff] = el.value; shown = PAGE; paintFilms(); }));
+      bindFilmList();
+    }
     extra?.bind?.(app, render);
     app.querySelectorAll('[data-fav-kind]').forEach((b) => (b.onclick = () => { favKind = b.dataset.favKind; render(); }));
     const favSel = app.querySelector('#favSort');
     if (favSel) favSel.onchange = (e) => { favSort = e.target.value; render(); };
     app.querySelectorAll('[data-svc]').forEach((b) => (b.onclick = () => { svc = b.dataset.svc; render(); }));
-    const sortSel = app.querySelector('#sort');
-    if (sortSel) sortSel.onchange = (e) => { sort = e.target.value; history.replaceState(null, '', `#/library/films?sort=${sort}`); render(); };
     app.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => logNextEpisode(b.dataset.next)));
   };
   view.refresh = render;

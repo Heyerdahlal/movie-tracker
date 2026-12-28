@@ -1318,6 +1318,103 @@ await test('ratings: a secret rating shows as waiting in your diary, and a newer
   await a.close();
 });
 
+await test('every script is saved for offline use, and the app opens without a connection', async () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const missing = fs.readdirSync(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js') && !sw.includes(`'js/${f}'`));
+  assert(!missing.length, `not in the offline list in sw.js: ${missing}`);
+  const context = await browser.newContext();
+  await context.route('https://**', (r) => r.abort());
+  const page = await context.newPage();
+  await page.goto(BASE);
+  // One visit only: just what the service worker saves by itself.
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#app')?.children.length > 0, null, { timeout: 5000 });
+  await context.close();
+});
+
+await test('library films: search, filters, and a quiet "Not rated" with rating in place', async () => {
+  const a = await open();
+  const titles = () => a.page.$$eval('#filmList .grid li > a', (x) => x.map((e) => e.title));
+  await go(a.page, '#/library/films');
+  const all = (await titles()).length;
+  assert(all === 6, `six seen films, got ${all}`);
+  assert(!/not rated/i.test((await text(a.page)).replace(/Any rating[\s\S]*?Not rated/, '')), 'nothing pushes unrated films');
+  await a.page.locator('#libQ').pressSequentially('spir');
+  assert((await titles()).join() === 'Spirited Away 2001', JSON.stringify(await titles()));
+  // A change arriving while typing keeps the cursor in the box.
+  await a.page.evaluate(async () => { (await import('/js/db.js')).setWatchlist('4', false); });
+  await a.page.keyboard.type('ited');
+  assert(await a.page.inputValue('#libQ') === 'spirited', 'typing goes on after a redraw');
+  await a.page.fill('#libQ', '');
+  await a.page.selectOption('[data-ff="genre"]', 'Horror');
+  assert((await titles()).join() === 'The Thing 1982', JSON.stringify(await titles()));
+  await a.page.selectOption('[data-ff="decade"]', '2000');
+  assert(/No films match/.test(await text(a.page)), 'filters combine');
+  // Filters are still there after opening a film and going back.
+  await a.page.selectOption('[data-ff="genre"]', '');
+  await go(a.page, '#/movie/2');
+  await a.page.goBack();
+  await a.page.waitForSelector('#libQ');
+  assert(await a.page.inputValue('[data-ff="decade"]') === '2000' && (await titles()).length === 2, JSON.stringify(await titles()));
+  await a.page.selectOption('[data-ff="decade"]', '');
+  await a.page.selectOption('[data-ff="rating"]', '9');
+  assert((await titles()).length === 2, `9 to 10: ${await titles()}`);
+  await a.page.selectOption('[data-ff="rating"]', 'none');
+  assert((await titles()).join() === 'No Runtime Film 2015' && !/\d+ films?\b/.test(await a.page.innerText('#filmList')), 'only unrated ones, no count');
+  await a.page.click('[data-rate="7"]');
+  await a.page.click('#modal [data-star="8"]');
+  await a.page.click('#rateSave');
+  await a.page.waitForTimeout(200);
+  assert(/No films match/.test(await text(a.page)), 'a rated film leaves the list');
+  assert(await a.page.evaluate(async () => (await import('/js/db.js')).getEntry('7').rating) === 4, 'saved as 8 out of 10');
+  await a.page.click('#toast button');
+  await a.page.waitForTimeout(200);
+  assert((await titles()).length === 1, 'undo brings it back');
+  noErrors(a.errors, 'library filters');
+  await a.close();
+});
+
+await test('one switch takes rewatch suggestions off Home', async () => {
+  const log = sampleLog();
+  log.watches.find((w) => w.id === 'w4').rating = 4.5; log.library['3'].rating = 4.5;
+  const a = await open({ log });
+  assert(/Time for a rewatch\?/.test(await text(a.page)) && await a.page.locator('a[href="#/rewatch"]').count() === 2, 'on to start with');
+  assert(!/One tap logs/.test(await text(a.page)), 'the Next up text matches what the button does');
+  await go(a.page, '#/layout');
+  await a.page.click('#rewatchOn');
+  await go(a.page, '#/');
+  assert(!/rewatch/i.test(await text(a.page)) && await a.page.locator('a[href="#/rewatch"]').count() === 0, 'both gone');
+  await waitCloud(a.gh, 'reel-log.json', (l) => l.couple.home.prefs.rewatch === false);
+  noErrors(a.errors, 'rewatch switch');
+  await a.close();
+});
+
+await test('bingo: next year\'s boards can be tested in December without saving or giving anything away', async () => {
+  const a = await open({ partner: true, now: new Date(2026, 11, 28, 12) });
+  await a.page.waitForTimeout(500);
+  await a.page.route('https://api.themoviedb.org/**', bingoTmdb([]));
+  await go(a.page, '#/bingo');
+  await a.page.click('#testBoard');
+  await a.page.waitForSelector('.test-report', { timeout: 40000 });
+  const t = await a.page.innerText('.test-report');
+  assert(/Your board: \d+ of 100/.test(t) && /Anne's board: \d+ of 100/.test(t) && /A film from Iran: found 0, wanted 3/.test(t), t);
+  const r = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js'), db = await import('/js/db.js'), p = await import('/js/partner.js');
+    const res = await b.testBoards('2027', p.log());
+    return { n: res.map((x) => x.squares), saved: Object.keys(db.getCouple('bingo')).filter((k) => k.includes('2027')) };
+  });
+  assert(r.n.join() === '100,100' && !r.saved.length, JSON.stringify(r));
+  noErrors(a.errors, 'board test');
+  await a.close();
+  const jan = await open({ now: new Date(2027, 0, 2, 12) });
+  await go(jan.page, '#/bingo');
+  assert(await jan.page.locator('#boardTest').count() === 0, 'only in December');
+  await jan.close();
+});
+
 await test('hand-picked lists never put a film in two lists', async () => {
   const { execFileSync } = await import('node:child_process');
   execFileSync(process.execPath, [path.join(ROOT, 'tools', 'check-lists.mjs')], { cwd: ROOT, stdio: 'pipe' });

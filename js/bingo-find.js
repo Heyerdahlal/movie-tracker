@@ -93,7 +93,7 @@ export async function titlesFor(sq, seen, enough = 24) {
 }
 
 // Which of these squares can be done with unseen titles: a Set of ids.
-// seenFor(sq) gives the titles that don't count as new for it. onStep(done, total).
+// seenFor(sq) gives the titles that don't count as new for it. onStep(done, total, sq, found): found is how many turned up, null if the lookup failed.
 // Throws when TMDB can't be reached, so a bad connection never decides a board.
 export async function doable(squares, seenFor, onStep = () => {}) {
   if (!tmdb.hasKey()) throw new Error('NO_KEY');
@@ -105,7 +105,7 @@ export async function doable(squares, seenFor, onStep = () => {}) {
     for (let i = 0; i < 2 && !got; i++) { try { got = await titlesFor(sq, seenFor(sq), room); } catch { /* once more */ } }
     if (!got) failed++;
     else if (got.length >= room) ok.add(sq.id);
-    onStep(++done, squares.length);
+    onStep(++done, squares.length, sq, got ? got.length : null);
   });
   if (failed > squares.length / 10) throw new Error('OFFLINE');
   return ok;
