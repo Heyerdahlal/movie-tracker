@@ -960,6 +960,10 @@ i.hm-1 { background: #5a4520 !important; } i.hm-2 { background: #9a7428 !importa
   .bingo-10 .btxt, .bingo-10 .bkind { display: block; }
   .bingo-10 .btxt { overflow-wrap: anywhere; }
 }
+#ideas { margin: 4px 0 16px; }
+#ideas h3 { margin: 8px 0; font-size: 0.95rem; }
+.ideas b { display: block; margin-top: 4px; font-size: 0.8rem; line-height: 1.25; }
+#moreIdeas { margin-top: 10px; }
 .blist h3 { margin: 16px 0 6px; font-size: 1rem; }
 .brows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 @media (min-width: 720px) { .brows { grid-template-columns: 1fr 1fr; } }

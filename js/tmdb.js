@@ -250,7 +250,7 @@ async function list(path, params, kind, page) {
 
 // kind "movie" or "tv". Sorting by number of votes finds the films most
 // people have actually seen, which is what catching up needs.
-export function discover(kind, { year, from, to, genre, lang, keywords, companies, networks, runtimeMin, sort = 'vote_count.desc', minVotes, withoutGenres, withoutKeywords, origin } = {}, page = 1) {
+export function discover(kind, { year, from, to, genre, lang, keywords, companies, networks, runtimeMin, sort = 'vote_count.desc', minVotes, withoutGenres, withoutKeywords, origin, runtimeMax, people, crew, available } = {}, page = 1) {
   // Date sorts are named differently for films and shows.
   if (kind === 'tv') sort = sort.replace('primary_release_date', 'first_air_date');
   else sort = sort.replace('first_air_date', 'primary_release_date');
@@ -271,6 +271,11 @@ export function discover(kind, { year, from, to, genre, lang, keywords, companie
   if (companies) p.with_companies = companies;
   if (networks && kind === 'tv') p.with_networks = networks;
   if (runtimeMin) p['with_runtime.gte'] = runtimeMin;
+  if (runtimeMax) p['with_runtime.lte'] = runtimeMax;
+  if (people) p.with_people = people;
+  if (crew) p.with_crew = crew;
+  // Only what can be watched in your region: streaming, rent or buy.
+  if (available) { p.watch_region = getRegion(); p.with_watch_monetization_types = 'flatrate|free|ads|rent|buy'; }
   if (withoutGenres) p.without_genres = withoutGenres;
   if (withoutKeywords) p.without_keywords = withoutKeywords;
   if (origin) p.with_origin_country = origin;
