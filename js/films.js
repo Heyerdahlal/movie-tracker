@@ -1,4 +1,5 @@
-// The Films tab in the Library: search, filters and sorting for a long log.
+// The Films and Shows tabs in the Library: search, filters and sorting for a
+// long log. tv says which of the two.
 // "Not rated" is one of the rating filters, on purpose nothing more: a film
 // seen years ago often can't be rated fairly, so the app never counts them up
 // or asks for them. Picking it adds a Rate button under each poster.
@@ -24,14 +25,17 @@ function inBand(score, band) {
 // f: { q, genre, decade, rating, sort }, all optional.
 export const readFilters = (p) => ({ q: p?.get('q') || '', genre: p?.get('g') || '', decade: p?.get('d') || '', rating: RATINGS[p?.get('r')] ? p.get('r') : '', sort: SORTS[p?.get('sort')] ? p.get('sort') : 'recent' });
 export const isFiltered = (f) => !!(f.q.trim() || f.genre || f.decade || f.rating);
-export function hashFor(f) {
+export function hashFor(f, tv = false) {
   const p = new URLSearchParams();
   for (const [k, v] of [['q', f.q.trim()], ['g', f.genre], ['d', f.decade], ['r', f.rating], ['sort', f.sort === 'recent' ? '' : f.sort]]) if (v) p.set(k, v);
-  return `#/library/films${[...p].length ? `?${p}` : ''}`;
+  return `#/library/${tv ? 'shows' : 'films'}${[...p].length ? `?${p}` : ''}`;
 }
 
-// The seen films that pass the filters, in order.
-export function pick(f) {
+// The titles in the log, films or shows.
+const mine = (tv) => (tv ? db.showIds() : db.watchedIds());
+
+// Those that pass the filters, in order.
+export function pick(f, tv = false) {
   const s = db.getState();
   // Latest logged time per film, and films with a secret rating waiting for the
   // partner (those are rated). Worked out once: a long diary made this slow.
@@ -41,7 +45,7 @@ export function pick(f) {
     if (f.rating === 'none' && match.waitingRating(w)) secret.add(w.movieId);
   }
   const want = fold(f.q);
-  const ids = [...db.watchedIds()].filter((id) => {
+  const ids = [...mine(tv)].filter((id) => {
     const m = s.movies[id] || {};
     if (want && !fold(m.title).includes(want) && !fold(m.originalTitle).includes(want)) return false;
     if (f.genre && !(m.genres || []).includes(f.genre)) return false;
@@ -51,7 +55,7 @@ export function pick(f) {
     return !f.rating || inBand(db.score(r), f.rating);
   });
   const title = (id) => (s.movies[id]?.title || '').toLowerCase();
-  const last = (id) => { const a = lastAt.get(id) || '', b = s.library[id]?.seenMarkedAt || ''; return a > b ? a : b; };
+  const last = tv ? db.lastActivity : (id) => { const a = lastAt.get(id) || '', b = s.library[id]?.seenMarkedAt || ''; return a > b ? a : b; };
   const cmp = {
     recent: (a, b) => last(b).localeCompare(last(a)),
     title: (a, b) => title(a).localeCompare(title(b)),
@@ -63,10 +67,10 @@ export function pick(f) {
 
 const options = (list, sel) => list.map(([v, name]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(name)}</option>`).join('');
 
-export function controls(f) {
+export function controls(f, tv = false) {
   const s = db.getState();
   const genres = new Set(), decades = new Set();
-  for (const id of db.watchedIds()) {
+  for (const id of mine(tv)) {
     const m = s.movies[id];
     for (const g of m?.genres || []) genres.add(g);
     if (decadeOf(m)) decades.add(decadeOf(m));
@@ -75,11 +79,11 @@ export function controls(f) {
   if (f.genre) genres.add(f.genre);
   if (f.decade) decades.add(f.decade);
   return `<div class="film-filters">
-      <input type="search" id="libQ" placeholder="Find a film you've seen" aria-label="Find a film you've seen" autocomplete="off" value="${esc(f.q)}">
+      <input type="search" id="libQ" placeholder="Find a ${tv ? 'show' : 'film'} in your log" aria-label="Find a ${tv ? 'show' : 'film'} in your log" autocomplete="off" value="${esc(f.q)}">
       <select data-ff="genre" aria-label="Genre">${options([['', 'Any genre'], ...[...genres].sort().map((g) => [g, g])], f.genre)}</select>
       <select data-ff="decade" aria-label="Decade">${options([['', 'Any decade'], ...[...decades].sort().reverse().map((d) => [d, `${d}s`])], f.decade)}</select>
       <select data-ff="rating" aria-label="Rating">${options(['', '9', '7', '5', '1', 'none'].map((k) => [k, RATINGS[k]]), f.rating)}</select>
-      <select data-ff="sort" id="sort" aria-label="Sort">${options(Object.entries(SORTS), f.sort)}</select>
+      <select data-ff="sort" id="sort" aria-label="Sort">${options(Object.entries(SORTS).map(([k, v]) => [k, tv && k === 'recent' ? 'Recently watched' : v]), f.sort)}</select>
     </div>`;
 }
 

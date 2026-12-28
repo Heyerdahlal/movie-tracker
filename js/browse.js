@@ -43,9 +43,9 @@ function cell(it, dismiss = false, ranked = false) {
   return `<li class="seen-cell ${st.seen ? 'is-seen' : ''}" data-key="${esc(key)}">
     ${ranked && it.rank ? `<span class="rank-badge" aria-label="Number ${it.rank}">${it.rank}</span>` : ''}
     <a href="${linkFor(key)}" title="${esc(it.title)} ${esc(it.year)}">${poster(it.posterPath, it.title)}</a>
-    ${dismiss ? `<button type="button" class="hide-btn" data-hide="${esc(key)}" aria-label="Not for me: hide ${esc(it.title)} for now" title="Not now">✕</button>` : ''}
+    ${dismiss === 'not' ? `<button type="button" class="hide-btn" data-notseen="${esc(key)}" aria-label="I haven't seen ${esc(it.title)}" title="Haven't seen it">✕</button>` : dismiss ? `<button type="button" class="hide-btn" data-hide="${esc(key)}" aria-label="Not for me: hide ${esc(it.title)} for now" title="Not now">✕</button>` : ''}
     <button type="button" class="seen-btn ${st.seen ? 'on' : ''} ${st.part ? 'part' : ''}" data-seen="${esc(key)}" aria-pressed="${st.seen}" aria-label="${esc(it.title)}: ${st.seen ? 'seen' : 'mark as seen'}">${esc(st.label)}</button>
-    <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.character ? ` · ${esc(it.character)}` : ''}${ranked && it.voteAvg ? ` · ★ ${it.voteAvg.toFixed(1)}` : ''}</span></span>
+    <span class="cell-meta small"><span class="cell-title">${esc(it.title)}</span><span class="muted">${esc(it.year || '')}${it.why ? ` · ${esc(it.why)}` : it.character ? ` · ${esc(it.character)}` : ''}${ranked && it.voteAvg ? ` · ★ ${it.voteAvg.toFixed(1)}` : ''}</span></span>
   </li>`;
 }
 
@@ -130,6 +130,7 @@ const decadesList = () => Array.from({ length: Math.floor(THIS_YEAR / 10) - 191 
 const LENSES = {
   movie: {
     known: { label: 'Most seen ever', fetch: (_, p) => tmdb.discover('movie', {}, p), what: 'the most watched films' },
+    likely: { label: '✨ Probably seen', own: true, fetch: (_, p) => import('./probably.js').then((x) => x.page(p)), what: '' },
     studio: { label: 'Studios', studio: true },
     year: { label: 'By year', pick: yearsList, def: String(THIS_YEAR - 1), fetch: (v, p) => tmdb.discover('movie', { year: v }, p), what: (v) => `the biggest films of ${v}` },
     decade: { label: 'By decade', pick: decadesList, fmt: (v) => `${v}s`, def: '2000', fetch: (v, p) => tmdb.discover('movie', { from: `${v}-01-01`, to: `${Number(v) + 9}-12-31` }, p), what: (v) => `the biggest films of the ${v}s` },
@@ -205,7 +206,7 @@ export function browse(view, _, params) {
       ${st ? studioHead(st, kind) : ''}
       <div class="toolbar">
         ${st ? `<label class="small">Order <select id="sort">${Object.entries(studios.SORTS).map(([k, v]) => `<option value="${k}" ${k === sortKey ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>` : L.pick ? `<label class="small">${esc(L.label.replace('By ', ''))} <select id="pick">${L.pick().map((x) => `<option value="${esc(x)}" ${x === val() ? 'selected' : ''}>${esc(L.fmt ? L.fmt(x) : x)}</option>`).join('')}</select></label>` : '<span></span>'}
-        <label class="check small"><input type="checkbox" id="hideSeen" ${hideSeen ? 'checked' : ''}> Hide what I've seen</label>
+        ${L.own ? `<p class="small">Films you may have forgotten to log, worked out from what you've ticked so far. Press ✕ if you haven't seen one and it won't come back here.</p>` : ''}<label class="check small" ${L.own ? 'hidden' : ''}><input type="checkbox" id="hideSeen" ${hideSeen ? 'checked' : ''}> Hide what I've seen</label>
       </div>
       ${L.track ? `<div id="trackBox"></div>` : ''}
       <div id="prog"></div>
@@ -239,26 +240,26 @@ export function browse(view, _, params) {
     if (b) b.onclick = () => { db.track({ type: 'top', ref: t.ref, name: t.name }); toast(`Tracking ${t.name}`); paintTrack(); };
   };
 
-  const shown = () => (hideSeen ? items.filter((it) => !isSeen(keyOf(it))) : items);
+  const shown = () => (hideSeen && !lens().own ? items.filter((it) => !isSeen(keyOf(it))) : items);
 
   const paint = () => {
     const grid = app.querySelector('#grid');
     if (!grid) return;
     const list = shown();
-    grid.innerHTML = list.length ? seenGrid(list) : items.length ? '<p class="muted center">You have seen everything loaded so far. Nice!</p>' : '';
+    grid.innerHTML = list.length ? seenGrid(list, { dismiss: lens().own ? 'not' : false }) : lens().own ? '<p class="muted center">Nothing to suggest right now. Tick a few more films you have seen, and come back.</p>' : items.length ? '<p class="muted center">You have seen everything loaded so far. Nice!</p>' : '';
     paintProgress();
     paintMore();
   };
 
   const paintProgress = () => {
     const prog = app.querySelector('#prog');
-    if (prog && items.length) prog.innerHTML = progressLine(items, prog.dataset.what || 'shown');
+    if (prog && items.length && !lens().own) prog.innerHTML = progressLine(items, prog.dataset.what || 'shown');
   };
 
   const paintMore = () => {
     const more = app.querySelector('#more');
     if (!more) return;
-    more.innerHTML = loading ? '<p class="muted">Loading…</p>' : page < totalPages ? '<button type="button" class="btn" id="moreBtn">Load more</button>' : items.length ? '<p class="muted small">That is the whole list.</p>' : '';
+    more.innerHTML = loading ? `<p class="muted">${lens().own ? 'Working it out from your log…' : 'Loading…'}</p>` : page < totalPages ? '<button type="button" class="btn" id="moreBtn">Load more</button>' : items.length ? '<p class="muted small">That is the whole list.</p>' : '';
     const b = more.querySelector('#moreBtn');
     if (b) b.onclick = load;
   };
@@ -306,6 +307,19 @@ export function browse(view, _, params) {
   }, { rootMargin: '400px' });
 
   bindGrid(app, () => items, view);
+  const notSeen = async (e) => {
+    if (view.dead) { app.removeEventListener('click', notSeen); return; }
+    const key = e.target.closest('[data-notseen]')?.dataset.notseen;
+    const i = items.findIndex((x) => keyOf(x) === key);
+    if (!key || i < 0) return;
+    const it = items[i], mine = seq;
+    const { setNotSeen } = await import('./probably.js');
+    items.splice(i, 1);
+    setNotSeen(key, true);
+    paint();
+    toast(`${it.title}: not seen`, () => { setNotSeen(key, false); if (mine === seq && !view.dead) { items.splice(i, 0, it); paint(); } });
+  };
+  app.addEventListener('click', notSeen);
   view.refresh = () => {
     const grid = app.querySelector('#grid');
     if (!grid) return;

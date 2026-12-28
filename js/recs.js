@@ -259,6 +259,21 @@ function rank(sd, loaded, era = 'any', keep = new Set()) {
   return [...front, ...back];
 }
 
+// The strongest suggestions for Tonight, with a reason (HTML). Fewer titles are
+// asked about than on the Recommended page, so it's ready sooner.
+export async function strongest(n = 60, ask = 30) {
+  if (!tmdb.hasKey()) return [];
+  if (!recMemo) recMemo = { loaded: new Map(), failed: null, passed: new Set() };
+  const { loaded } = recMemo;
+  const all = seeds('lately');
+  const sd = { ...all, top: all.top.slice(0, ask) };
+  const todo = [...sd.top, ...sd.against].filter((x) => !loaded.has(x.key));
+  let i = 0;
+  const worker = async () => { while (i < todo.length) { const x = todo[i++]; try { loaded.set(x.key, await tmdb.recommendations(x.key)); } catch { /* asked again next time */ } } };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return rank(sd, loaded).slice(0, n).map((r) => ({ it: r.it, why: whyLine(r.from) }));
+}
+
 const FILTERS = {
   all: { label: 'All', test: () => true },
   movie: { label: 'Films', test: (it) => it.kind === 'movie' },

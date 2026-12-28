@@ -1462,6 +1462,110 @@ await test('library films: search, filters, and a quiet "Not rated" with rating 
   await a.close();
 });
 
+await test('Probably seen: forgotten films worked out from the log, and "haven\'t seen it" is kept', async () => {
+  const log = sampleLog();
+  // One film of a series, a favourite actor in five films, and mostly 1999.
+  const kim = { id: 900, name: 'Kim Star' };
+  for (let i = 1; i <= 5; i++) {
+    log.movies[`8${i}`] = { ...log.movies['3'], id: 80 + i, title: `Old ${i}`, year: '1999', releaseDate: '1999-02-01', genres: ['Comedy'], originalLanguage: 'en', cast: [kim], collection: i === 1 ? { id: 55, name: 'Saga Collection' } : null, kw: [] };
+    log.library[`8${i}`] = { seen: true, rating: null, watchlist: false, updatedAt: '2026-01-01T00:00:00.000Z' };
+  }
+  const a = await open({ log, hash: '#/diary' });
+  const film = (id, title, y, votes = 9000, extra = {}) => ({ id, title, original_title: title, release_date: `${y}-03-01`, poster_path: null, original_language: 'en', genre_ids: [35], vote_count: votes, vote_average: 7, ...extra });
+  await a.page.context().route('https://api.themoviedb.org/3/**', (route) => {
+    const u = new URL(route.request().url()), p = u.pathname.replace(/^\/3/, '');
+    if (p === '/collection/55') return route.fulfill({ json: { id: 55, name: 'Saga Collection', parts: [film(81, 'Old 1', 1999), film(9001, 'Saga 2', 2001), film(9002, 'Saga 9', 2099)] } });
+    if (p === '/person/900') return route.fulfill({ json: { id: 900, name: 'Kim Star', movie_credits: { cast: [...[1, 2, 3, 4, 5].map((i) => film(80 + i, `Old ${i}`, 1999)), film(9010, 'Kim Again', 2003), film(9011, 'Kim Obscure', 2003, 60)].map((m) => ({ ...m, character: 'Lead', order: 0 })), crew: [] }, tv_credits: { cast: [], crew: [] } } });
+    if (p === '/discover/movie' && u.searchParams.get('primary_release_year') === '1999') return route.fulfill({ json: { page: 1, total_pages: 1, results: [film(9020, 'Huge in 1999', 1999, 30000), film(82, 'Old 2', 1999), film(4, 'Amélie', 1999)] } });
+    return route.fallback();
+  });
+  await go(a.page, '#/browse?k=movie&l=likely');
+  await a.page.waitForSelector('[data-notseen="9001"]');
+  const cells = () => a.page.$$eval('#grid .cell-meta', (x) => x.map((e) => e.textContent.trim()));
+  let list = await cells();
+  const has = (t) => list.some((x) => x.startsWith(t));
+  assert(has('Saga 2') && has('Kim Again') && has('Huge in 1999'), JSON.stringify(list));
+  assert(!has('Saga 9') && !has('Old') && !has('Amélie') && !has('Kim Obscure'), `nothing unreleased, seen, listed or obscure: ${list}`);
+  assert(list.some((x) => /Kim Again.*with Kim Star/.test(x)) && list.some((x) => /Saga 2.*you've seen 1 in this series/.test(x)), `reasons: ${list}`);
+  await a.page.click('[data-notseen="9010"]');
+  await a.page.waitForSelector('[data-notseen="9010"]', { state: 'detached' });
+  list = await cells();
+  assert(!has('Kim Again'), 'leaves the list');
+  await a.page.click('#toast button');
+  await a.page.waitForSelector('[data-notseen="9010"]');
+  list = await cells();
+  assert(has('Kim Again'), 'undo brings it back');
+  await a.page.click('[data-notseen="9010"]');
+  await a.page.click('[data-seen="9001"]');
+  await a.page.waitForTimeout(200);
+  assert(await a.page.evaluate(async () => (await import('/js/db.js')).isWatched('9001')), 'one tap logs it');
+  await go(a.page, '#/library/films');
+  await go(a.page, '#/browse?k=movie&l=likely');
+  await a.page.waitForSelector('[data-notseen="9020"]');
+  list = await cells();
+  assert(!has('Kim Again') && !has('Saga 2'), `both stay away: ${list}`);
+  assert(await a.page.evaluate(async () => !(await import('/js/db.js')).isHidden('9010')), 'it can still be recommended');
+  noErrors(a.errors, 'probably seen');
+  await a.close();
+});
+
+await test('Tonight suggests new titles on your services, also with an empty watchlist', async () => {
+  const log = tasteLog();
+  log.couple = { services: { ours: { names: ['Netflix'], updatedAt: '2026-01-01T00:00:00.000Z' } } };
+  delete log.movies['tv:711']; delete log.library['tv:711'];
+  const a = await open({ log, hash: '#/diary' });
+  await a.page.context().route(/\/3\/(movie|tv)\/\d+\/watch\/providers/, (route) => {
+    const id = Number(route.request().url().match(/\/(\d+)\/watch/)[1]);
+    route.fulfill({ json: { results: { NO: { flatrate: [id % 2 ? { provider_id: 8, provider_name: 'Netflix' } : { provider_id: 9, provider_name: 'Viaplay' }] } } } });
+  });
+  await go(a.page, '#/tonight');
+  await a.page.waitForSelector('.tonight-pick');
+  const keys = await a.page.$$eval('.row-scroll a.mini', (x) => x.map((e) => Number(e.hash.split('/').pop())));
+  assert(keys.length > 1 && keys.every((k) => k % 2), `only what Netflix has: ${keys}`);
+  assert(/New for you\. .*Horror/s.test(await a.page.innerText('.tonight-pick')), await a.page.innerText('.tonight-pick'));
+  assert(!(await a.page.$('[data-from]')), 'no choice of source when there is only one');
+  // With something on the watchlist, both are there and can be told apart.
+  await a.page.evaluate(async () => { const db = await import('/js/db.js'); db.saveMovieLite({ id: 555, title: 'My Own Pick', year: '2001', genres: ['Drama'], releaseDate: '2001-01-01', runtime: 90 }); db.setWatchlist('555', true); });
+  await a.page.waitForSelector('[data-from="mine"]');
+  await a.page.click('[data-from="mine"]');
+  assert(/My Own Pick/.test(await a.page.innerText('.tonight-pick')), 'my list only');
+  await a.page.click('[data-from="new"]');
+  assert(!/My Own Pick/.test(await text(a.page)), 'new only');
+  noErrors(a.errors, 'tonight');
+  await a.close();
+});
+
+await test('library shows: search and filters, with the sections kept until you use them', async () => {
+  const log = sampleLog();
+  log.movies['tv:11'] = { ...log.movies['tv:10'], id: 11, title: 'Old Cartoon', year: '1994', genres: ['Animation'] };
+  log.library['tv:11'] = { kind: 'tv', rating: null, watchlist: false, eps: { 1: { r: '1-16', at: '2026-01-01T00:00:00.000Z' } }, updatedAt: '2026-01-01T00:00:00.000Z' };
+  const a = await open({ log });
+  const titles = () => a.page.$$eval('#filmList .grid li > a', (x) => x.map((e) => e.title));
+  await go(a.page, '#/library/shows');
+  assert(/Watching/.test(await a.page.innerText('#filmList')) && await a.page.$('#filmList [data-next]'), 'sections by default');
+  await a.page.locator('#libQ').pressSequentially('cart');
+  assert((await titles()).join() === 'Old Cartoon 1994', JSON.stringify(await titles()));
+  assert(a.page.url().includes('#/library/shows?'), a.page.url());
+  await a.page.fill('#libQ', '');
+  assert(/Watching/.test(await a.page.innerText('#filmList')), 'sections come back');
+  await a.page.click('#filmList [data-next]');
+  await a.page.waitForTimeout(200);
+  assert(await a.page.$('dialog[open]') || await a.page.$('#toast button'), 'Watched still works after filtering');
+  await a.page.keyboard.press('Escape');
+  await a.page.selectOption('[data-ff="decade"]', '2020');
+  assert((await titles()).join() === 'Crash Landing on You 2020', JSON.stringify(await titles()));
+  await a.page.selectOption('[data-ff="decade"]', '');
+  await a.page.selectOption('[data-ff="rating"]', 'none');
+  assert((await titles()).join() === 'Old Cartoon 1994' && !/\d+ shows?\b/.test(await a.page.innerText('#filmList')), 'unrated, no count');
+  await a.page.click('[data-rate="tv:11"]');
+  await a.page.click('#modal [data-star="8"]');
+  await a.page.click('#rateSave');
+  await a.page.waitForTimeout(200);
+  assert(/No shows match/.test(await text(a.page)), 'a rated show leaves');
+  noErrors(a.errors, 'library shows');
+  await a.close();
+});
+
 await test('bingo: title squares look past the best known films, only when needed', async () => {
   const a = await open();
   let asked = [];

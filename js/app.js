@@ -1215,20 +1215,37 @@ function library(view, tab, params) {
   let provs = null, provsLoading = false, svc = '';
   let favKind = params?.get('kind') || '', favSort = params?.get('sort') || 'added';
   // Only the list is redrawn while typing, so the search box keeps its place.
+  const showSections = () => {
+    const s = db.getState();
+    const all = [...db.showIds()].map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }));
+    const isDrop = (x) => x.p.started && !x.p.finished && db.isDropped(x.key);
+    const watching = all.filter((x) => x.p.started && !x.p.finished && !isDrop(x)).sort((a, b) => b.t.localeCompare(a.t));
+    const done = all.filter((x) => x.p.finished).sort((a, b) => b.t.localeCompare(a.t));
+    const dropped = all.filter(isDrop).sort((a, b) => (s.library[b.key].dropped || '').localeCompare(s.library[a.key].dropped || ''));
+    return `${watching.length ? `<section><h2>Watching <span class="count">${watching.length}</span></h2>
+        <div class="row-scroll wrap">${watching.filter((x) => x.p.next).map(continueCard).join('')}</div></section>` : ''}
+      ${done.length ? `<section><h2>Finished <span class="count">${done.length}</span></h2>${posterGrid(done.map((x) => x.key), { progress: true })}</section>` : ''}
+      ${dropped.length ? `<section><h2>Dropped <span class="count">${dropped.length}</span></h2><p class="muted small">Shows you stopped watching. Their episodes still count. Open one to pick it back up.</p>${posterGrid(dropped.map((x) => x.key), { progress: true })}</section>` : ''}
+      ${!all.length ? '<section class="empty-hero"><p>Shows you start or finish land here. Search for one, then tap <b>Seen it all</b>, tick episodes, or tap <b>Watched</b> as you go.</p></section>' : ''}`;
+  };
+  const isShows = tab === 'shows';
   const filmList = () => {
-    const ids = films.pick(ff);
+    // Shows keep their Watching, Finished and Dropped sections until you filter or sort.
+    if (isShows && !films.isFiltered(ff) && ff.sort === 'recent') return showSections();
+    const ids = films.pick(ff, isShows);
     const unrated = ff.rating === 'none';
-    if (!ids.length) return '<p class="muted center">No films match.</p>';
-    return `${films.isFiltered(ff) && !unrated ? `<p class="muted small" role="status">${plural(ids.length, 'film')}</p>` : ''}${posterGrid(ids.slice(0, shown), { showRating: !unrated, rate: unrated })}${unrated && ids.length > shown ? '<p class="center"><button type="button" class="btn" data-more>Show more</button></p>' : moreButton(ids.length - shown)}`;
+    if (!ids.length) return `<p class="muted center">No ${isShows ? 'shows' : 'films'} match.</p>`;
+    return `${films.isFiltered(ff) && !unrated ? `<p class="muted small" role="status">${plural(ids.length, isShows ? 'show' : 'film')}</p>` : ''}${posterGrid(ids.slice(0, shown), { showRating: !unrated, rate: unrated, progress: isShows })}${unrated && ids.length > shown ? '<p class="center"><button type="button" class="btn" data-more>Show more</button></p>' : moreButton(ids.length - shown)}`;
   };
   const paintFilms = () => {
-    history.replaceState(null, '', films.hashFor(ff));
+    history.replaceState(null, '', films.hashFor(ff, isShows));
     app.querySelector('#filmList').innerHTML = filmList();
     bindFilmList();
   };
   const bindFilmList = () => {
     bindMore(() => { shown += PAGE; paintFilms(); });
     app.querySelectorAll('[data-rate]').forEach((b) => (b.onclick = () => films.openRate(b.dataset.rate)));
+    app.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => logNextEpisode(b.dataset.next)));
   };
   const render = () => {
     let extra = null;
@@ -1246,17 +1263,8 @@ function library(view, tab, params) {
         : `<p class="muted small">${plural(movieDiary, 'diary entry', 'diary entries')} · ${plural(Object.entries(s.library).filter(([k, e]) => e.rating && !db.isTv(k)).length, 'rated', 'rated')}</p>
           ${films.controls(ff)}<div id="filmList">${filmList()}</div>`;
     } else if (tab === 'shows') {
-      const all = [...db.showIds()].map((key) => ({ key, p: db.showProgress(key), t: db.lastActivity(key) }));
-      const isDrop = (x) => x.p.started && !x.p.finished && db.isDropped(x.key);
-      const watching = all.filter((x) => x.p.started && !x.p.finished && !isDrop(x)).sort((a, b) => b.t.localeCompare(a.t));
-      const done = all.filter((x) => x.p.finished).sort((a, b) => b.t.localeCompare(a.t));
-      const dropped = all.filter(isDrop).sort((a, b) => (s.library[b.key].dropped || '').localeCompare(s.library[a.key].dropped || ''));
       body = `<p class="muted small">${plural(c.episodesSeen, 'episode')} · ${plural(c.tvHours, 'hour')} of TV · ${plural(c.showsFinished, 'show')} finished${c.showsDropped ? ` · ${c.showsDropped} dropped` : ''}</p>
-        ${watching.length ? `<section><h2>Watching <span class="count">${watching.length}</span></h2>
-          <div class="row-scroll wrap">${watching.filter((x) => x.p.next).map(continueCard).join('')}</div></section>` : ''}
-        ${done.length ? `<section><h2>Finished <span class="count">${done.length}</span></h2>${posterGrid(done.map((x) => x.key), { progress: true })}</section>` : ''}
-        ${dropped.length ? `<section><h2>Dropped <span class="count">${dropped.length}</span></h2><p class="muted small">Shows you stopped watching. Their episodes still count. Open one to pick it back up.</p>${posterGrid(dropped.map((x) => x.key), { progress: true })}</section>` : ''}
-        ${!all.length ? '<section class="empty-hero"><p>Shows you start or finish land here. Search for one, then tap <b>Seen it all</b>, tick episodes, or tap <b>Watched</b> as you go.</p></section>' : ''}`;
+        ${db.showIds().size ? films.controls(ff, true) : ''}<div id="filmList">${filmList()}</div>`;
     } else if (tab === 'favs') {
       const r = favs.libraryBody({ kind: favKind, sort: favSort });
       body = r.html;

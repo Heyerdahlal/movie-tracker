@@ -68,6 +68,12 @@ next?** at the bottom suggests people from your log with plenty left to tick,
 ranked by `ranked()` in `js/people.js`: recent dated watches and your ratings
 weigh more than a bare count. Picked for you uses the same order.
 
+- **Probably seen** (Catch up, `js/probably.js`): well-known films you may have
+  forgotten to log, from the series, people, years and genres you've ticked
+  most. ✕ means "haven't seen it" and is remembered for good.
+- **Tonight** also offers unseen titles that fit recent watching and stream on
+  your services, so it works with an empty watchlist.
+
 ## Themed collections and badges
 
 - **Suggested collections** (Library → Collections): about 80 themed ideas,

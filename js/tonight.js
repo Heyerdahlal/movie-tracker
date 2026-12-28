@@ -1,14 +1,17 @@
 // "What should I watch tonight?" and rewatch reminders.
 //
-// Tonight picks one title from your watchlist and the shows you're in the
-// middle of, filtered by how much time you have, your mood and the streaming
-// services it's on. Rewatch reminders surface favourites (8/10 and up) you
+// Tonight picks one title from your watchlist, the shows you're in the middle
+// of, and unseen titles that fit what you've been watching (from recs.js),
+// filtered by how much time you have, your mood and the streaming services
+// it's on. Rewatch reminders surface favourites (8/10 and up) you
 // haven't logged a watch of in years.
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as alerts from './alerts.js';
 import { app, esc, plural, poster, linkFor, fmtDate, fmtRuntime, epLabel, todayStr, toast } from './ui.js';
+import * as recs from './recs.js';
+import * as streams from './streams.js';
 import { watchlistProviders, providerLogos, regionName } from './browse.js';
 
 // ---- Tonight -----------------------------------------------------------------
@@ -52,15 +55,41 @@ export function candidates() {
 
 let provs = null, provsLoading = false, filled = false;
 
+// Unseen titles that fit what you've been watching lately and stream on your
+// services (on any service when you haven't said which you have). Kept until
+// the app is reloaded, and worked out again on each visit.
+const SUGGEST = 20;
+let sugg = [], suggProvs = new Map(), suggLoading = false;
+async function loadSuggestions() {
+  const rows = await recs.strongest();
+  const prov = new Map();
+  await new Promise((done) => { watchlistProviders(rows.map((r) => recs.keyOf(r.it)), (map) => { for (const [k, v] of map) prov.set(k, v); done(); }); });
+  const mine = streams.myServices().length > 0;
+  const can = rows.filter((r) => { const v = prov.get(recs.keyOf(r.it)); return mine ? streams.onMine(v) : v?.stream?.length; }).slice(0, SUGGEST);
+  const out = await Promise.all(can.map(async ({ it, why }) => {
+    const key = recs.keyOf(it), tv = it.kind === 'tv';
+    try {
+      const m = tv ? await tmdb.showDetails(it.id) : await tmdb.details(it.id);
+      return { key, kind: tv ? 'tv' : 'movie', m, minutes: (tv ? m.episodeRuntime : m.runtime) || 0, next: tv ? { season: 1, episode: 1 } : undefined, whyHtml: why, isNew: true };
+    } catch { return null; }
+  }));
+  return { list: out.filter(Boolean), prov };
+}
+// Without any you've since seen, listed or hidden.
+const suggestions = () => sugg.filter((c) => !recs.hasSeen(c.key) && !db.getEntry(c.key)?.watchlist && !db.isHidden(c.key));
+const provOf = (key) => provs?.get(key) || suggProvs.get(key);
+const FROM = { any: 'Everything', mine: 'My list', new: 'New for me' };
+
 export function tonightView(view) {
-  let kind = 'any', time = 'any', mood = 'any', svc = '';
+  let kind = 'any', time = 'any', mood = 'any', svc = '', from = 'any';
   let pick = null;
   const shown = new Set();
 
   const fits = (c) => (kind === 'any' || c.kind === kind)
+    && (from === 'any' || (from === 'new') === !!c.isNew)
     && (time === 'any' || (c.minutes && c.minutes <= TIMES[time].max))
     && (!MOODS[mood].genres || (c.m.genres || []).some((g) => MOODS[mood].genres.includes(g)))
-    && (!svc || provs?.get(c.key)?.stream?.some((p) => p.name === svc));
+    && (!svc || provOf(c.key)?.stream?.some((p) => p.name === svc));
 
   const choose = (list) => {
     if (!list.length) return null;
@@ -78,25 +107,27 @@ export function tonightView(view) {
     : c.minutes ? fmtRuntime(c.minutes) : 'Length not known yet');
 
   const render = () => {
-    const all = candidates();
+    const own = candidates(), fresh = suggestions();
+    const all = [...own, ...fresh];
+    if (!own.length || !fresh.length) from = 'any';
     const list = all.filter(fits);
     if (!pick || !list.some((c) => c.key === pick)) pick = choose(list);
     const c = list.find((x) => x.key === pick);
     const unknown = time !== 'any' ? all.filter((x) => !x.minutes && (kind === 'any' || x.kind === kind)).length : 0;
     const svcCount = new Map();
-    for (const x of all) for (const p of provs?.get(x.key)?.stream || []) svcCount.set(p.name, (svcCount.get(p.name) || 0) + 1);
+    for (const x of all) for (const p of provOf(x.key)?.stream || []) svcCount.set(p.name, (svcCount.get(p.name) || 0) + 1);
     const chips = (name, opts, cur) => `<div class="filter-row wrap" role="group" aria-label="${name}">${Object.entries(opts).map(([k, v]) => `<button type="button" class="chip ${k === String(cur) ? 'sel' : ''}" data-${name}="${k}">${esc(typeof v === 'string' ? v : v.label)}</button>`).join('')}</div>`;
     app.innerHTML = `<h1>What should I watch tonight?</h1>
-      <p class="muted small lead">One pick from your watchlist and the shows you're watching.</p>
-      ${!all.length ? `<section class="empty-hero"><p>Your watchlist is empty and you're not in the middle of any shows. Add a few things with <b>+ Watchlist</b> (try <a href="#/recs">Recommended</a>) and come back.</p></section>` : `
+      <p class="muted small lead">One pick from your watchlist, the shows you're watching, and new titles that fit what you've been watching lately${streams.myServices().length ? ' and are on your streaming services' : ''}.</p>
+      ${!all.length && suggLoading ? '<p class="muted center" role="status">Finding something that fits what you watch…</p>' : !all.length ? `<section class="empty-hero"><p>Nothing to pick from yet. Log and rate a few things you like, or add some with <b>+ Watchlist</b>, and come back.${streams.myServices().length ? '' : ' Telling the app which streaming services you have, in <a href="#/settings">Settings</a>, helps too.'}</p></section>` : `
       ${c ? `<section class="tonight-pick panel">
         <a href="${linkFor(c.key)}">${poster(c.m.posterPath, c.m.title, 'w342', 'poster big')}</a>
         <div class="tonight-text">
           <span class="muted small">Tonight's pick${list.length > 1 ? ` · 1 of ${list.length} that fit` : ''}</span>
           <h2><a href="${linkFor(c.key)}">${esc(c.m.title)}</a> <span class="year">${esc(c.m.year || '')}</span></h2>
           <p class="small">${esc(lengthText(c))}${(c.m.genres || []).length ? ` · ${esc(c.m.genres.slice(0, 3).join(', '))}` : ''}</p>
-          <p class="small muted">${esc(c.why)}</p>
-          ${providerLogos(provs?.get(c.key), 4)}
+          <p class="small muted">${c.whyHtml ? `New for you. ${c.whyHtml}` : esc(c.why)}</p>
+          ${providerLogos(provOf(c.key), 4)}
           <div class="row">
             <a class="btn primary" href="${linkFor(c.key)}">Open</a>
             ${list.length > 1 ? '<button type="button" class="btn" id="another">Pick another</button>' : ''}
@@ -104,6 +135,7 @@ export function tonightView(view) {
         </div>
       </section>` : `<section class="empty-hero"><p>Nothing fits all of that. Try a different time or mood.</p></section>`}
       <div class="tonight-filters">
+        ${own.length && fresh.length ? `<h2 class="small muted">Pick from</h2>${chips('from', FROM, from)}` : ''}${suggLoading && all.length && !fresh.length ? '<p class="muted small" role="status">Finding new titles that fit too…</p>' : ''}
         <h2 class="small muted">What</h2>${chips('kind', KINDS, kind)}
         <h2 class="small muted">Time</h2>${chips('time', TIMES, time)}
         <h2 class="small muted">Mood</h2>${chips('mood', MOODS, mood)}
@@ -115,6 +147,7 @@ export function tonightView(view) {
       ${list.length > 1 ? `<section><h2>Everything that fits <span class="count">${list.length}</span></h2>
         <div class="row-scroll wrap">${list.map((x) => `<a class="mini ${x.key === pick ? 'is-pick' : ''}" href="${linkFor(x.key)}">${poster(x.m.posterPath, x.m.title)}<span class="mini-meta"><span class="cell-title">${esc(x.m.title)}</span><span class="muted">${x.minutes ? (x.kind === 'tv' ? `${x.minutes}m ep` : fmtRuntime(x.minutes)) : '–'}</span></span></a>`).join('')}</div></section>` : ''}`}`;
     const on = (attr, set) => app.querySelectorAll(`[data-${attr}]`).forEach((b) => (b.onclick = () => { set(b.dataset[attr]); pick = null; shown.clear(); render(); }));
+    on('from', (v) => (from = v));
     on('kind', (v) => (kind = v));
     on('time', (v) => (time = v));
     on('mood', (v) => (mood = v));
@@ -123,6 +156,10 @@ export function tonightView(view) {
     if (another) another.onclick = () => { pick = choose(list.filter((x) => x.key !== pick)); render(); };
   };
   view.refresh = render;
+  if (tmdb.hasKey() && !suggLoading) {
+    suggLoading = true;
+    loadSuggestions().then((r) => { sugg = r.list; suggProvs = r.prov; }).catch(() => {}).finally(() => { suggLoading = false; if (!view.dead) render(); });
+  }
   render();
 
   // Where things stream, and lengths for titles saved quickly from a browse list.
