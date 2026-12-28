@@ -1,5 +1,6 @@
 // Movie bingo (#/bingo): a card of watching challenges for a month (4 x 4) or
-// a year (5 x 5, free middle square). Squares tick themselves from the diary.
+// a year (10 x 10 from 2027, see js/bingo-year.js; 2026 had a 5 x 5 card with a
+// free middle square). Squares tick themselves from the diary.
 //
 // You and your partner each get your own card. Some squares come from what
 // that person usually watches (★, worked out from the year before the card
@@ -17,6 +18,7 @@
 // from the logs.
 
 import * as db from './db.js';
+import * as big from './bingo-year.js';
 import * as partner from './partner.js';
 import * as stats from './stats.js';
 import { app, esc, linkFor, todayStr, toast } from './ui.js';
@@ -200,8 +202,16 @@ function seedOf(state) {
   return best?.id || 'new';
 }
 
+// What the big yearly board needs to know about one person.
+function profile(period, state) {
+  const h = habits(state, period);
+  return { state, seed: seedOf(state), habits: h, kinds: spotKinds(h), saved: state?.couple?.bingo?.[cardKey(period)] };
+}
+
 // One person's card. kind: 'mine' (from their habits), 'together' or 'any'.
-export function card(period, { self = db.getState(), duo = partner.isOn() } = {}) {
+// other: the partner's log, which the big yearly board uses to share nothing with theirs.
+export function card(period, { self = db.getState(), duo = partner.isOn(), other = null } = {}) {
+  if (big.isBig(period)) return big.build(period, profile(period, self), duo && other ? profile(period, other) : null, { seeded, shuffleWith });
   const size = period.length === 4 ? 5 : 4;
   const total = size * size - (size === 5 ? 1 : 0);
   const shuffle = shuffleWith(seeded(`bingo:${period}:${seedOf(self)}`));
@@ -240,6 +250,7 @@ const KNOWN = new Map([...SQUARES.map((x) => [x.id, { ...x, kind: 'any' }]), ...
 const REPLACED = { 't:fav': 't:comedy', 't:list': 't:two' };
 
 function rebuild(saved) {
+  if (saved.size === big.SIZE) return big.unpack(saved);
   return {
     size: saved.size,
     squares: saved.squares.map((q) => (q.id === 'free' ? { id: 'free', text: 'Free square', free: true, kind: 'any' }
@@ -252,19 +263,25 @@ function rebuild(saved) {
 // details are refreshed. Saved in each person's own log the first time they
 // open it; until then it is worked out.
 const cardKey = (period) => `card:${period}`;
-export function cardFor(period, state, duo) {
+export function cardFor(period, state, duo, other = null) {
   const saved = state?.couple?.bingo?.[cardKey(period)];
-  return saved?.squares?.length ? rebuild(saved) : card(period, { self: state, duo });
+  return saved?.squares?.length ? rebuild(saved) : card(period, { self: state, duo, other });
 }
-export function keepCard(period, duo) {
+export function keepCard(period, duo, other = null) {
   if (db.getCouple('bingo')[cardKey(period)]) return;
-  const c = card(period, { self: db.getState(), duo });
+  const c = card(period, { self: db.getState(), duo, other });
+  if (c.big) { db.setCouple('bingo', cardKey(period), big.pack(c)); return; }
   db.setCouple('bingo', cardKey(period), { size: c.size, squares: c.squares.map((x) => ({ id: x.id, text: x.text })) });
 }
 
 // Ticks for one log on a card: { squareId: entry that ticked it }.
 // c: { buddy: the partner's name, other: the partner's log }.
-export function ticks(period, c = {}, state = db.getState(), crd = card(period, { self: state, duo: !!c.other })) {
+export function ticks(period, c = {}, state = db.getState(), crd = cardFor(period, state, !!c.other, c.other)) {
+  return tally(period, c, state, crd).got;
+}
+
+// The same, with how far each square of the big yearly board has come (prog).
+export function tally(period, c, state, crd) {
   const s = { movies: {}, library: {}, watches: [], ...state };
   const sorted = [...s.watches].sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || '').localeCompare(b.createdAt || ''));
   const seenBefore = new Set(Object.entries(s.library).filter(([, e]) => e.seen).map(([k]) => k));
@@ -275,8 +292,9 @@ export function ticks(period, c = {}, state = db.getState(), crd = card(period, 
     if ((w.date || '').startsWith(period)) es.push({ w, m: s.movies[w.movieId], rewatch });
   }
   const ctx = { year: period.slice(0, 4), ...c };
-  const out = {};
   const marks = s.couple?.bingo || {};
+  if (crd.big) return big.score(crd, es, { state: s, period, ctx, marks });
+  const out = {};
   for (const sq of crd.squares) {
     if (sq.free) { out.free = { free: true }; continue; }
     if (sq.hand) {
@@ -287,7 +305,7 @@ export function ticks(period, c = {}, state = db.getState(), crd = card(period, 
     const hit = sq.all ? sq.all(es, ctx) : es.find((e) => sq.test(e, ctx));
     if (hit) out[sq.id] = hit;
   }
-  return out;
+  return { got: out };
 }
 
 export function lines(crd, got) {
@@ -339,17 +357,17 @@ function both(period) {
   if (memo && memo.key === key && memo.theirLog === theirLog) return memo.out;
   const myState = db.getState();
   const duo = !!theirLog;
-  const myCard = cardFor(period, myState, duo);
-  const mine = ticks(period, { buddy: duo ? partner.name() : '', other: theirLog }, myState, myCard);
+  const myCard = cardFor(period, myState, duo, theirLog);
+  const mine = tally(period, { buddy: duo ? partner.name() : '', other: theirLog }, myState, myCard);
   let them = null;
   if (duo) {
     them = db.withState(theirLog, () => {
       const st = db.getState();
-      const crd = cardFor(period, st, true);
-      return { card: crd, got: ticks(period, { buddy: partner.selfName() || 'you', other: myState }, st, crd) };
+      const crd = cardFor(period, st, true, myState);
+      return { card: crd, ...tally(period, { buddy: partner.selfName() || 'you', other: myState }, st, crd) };
     });
   }
-  const out = { me: { card: myCard, got: mine, day: filledOn(myCard, mine) }, them: them && { ...them, day: filledOn(them.card, them.got) } };
+  const out = { me: { card: myCard, ...mine, day: filledOn(myCard, mine.got) }, them: them && { ...them, day: filledOn(them.card, them.got) } };
   memo = { key, theirLog, out };
   return out;
 }
@@ -363,7 +381,8 @@ export function homeLine() {
   return me.day ? `You filled your card!${theirs}` : `${count(me.got)} of ${total} this month${theirs}`;
 }
 
-function grid(crd, got, { open = '', buddy = '', who = 'me' } = {}) {
+function grid(crd, got, { open = '', buddy = '', who = 'me', prog = null } = {}) {
+  if (crd.big) return bigGrid(crd, got, prog, { open, buddy, who });
   return `<div class="bingo bingo-${crd.size}">${crd.squares.map((x) => {
     const on = !!got[x.id];
     const text = x.text.replace('{buddy}', buddy || 'someone');
@@ -372,13 +391,55 @@ function grid(crd, got, { open = '', buddy = '', who = 'me' } = {}) {
   }).join('')}</div>`;
 }
 
+// The big yearly board: 100 small squares. On a phone each shows its picture
+// and how full it is, and a tap tells what it is; on a wide screen the text fits.
+function bigGrid(crd, got, prog, { open, buddy, who }) {
+  return `<div class="bingo bingo-10">${crd.squares.map((x) => {
+    const on = !!got[x.id], p = prog?.[x.id] || { n: 0, need: x.need };
+    const text = x.text.replace('{buddy}', buddy || 'someone');
+    const far = on ? 'done' : x.need > 1 ? `${p.n} of ${p.need}` : 'not yet';
+    return `<button type="button" class="bsq ${on ? 'on' : ''} ${open === x.id ? 'open' : ''}" data-sq="${esc(x.id)}" data-who="${who}" aria-pressed="${on}" aria-label="${esc(`${text}, ${far}`)}" title="${esc(text)}"><i class="bico" aria-hidden="true">${x.icon}</i><span class="btxt">${esc(text)}</span>${{ mine: '<i class="bkind">★</i>', together: '<i class="bkind">♥</i>', spot: '<i class="bkind">👀</i>' }[x.kind] || ''}${on ? '<i class="bmark">✓</i>' : p.n ? `<i class="bfill" style="width:${Math.round((100 * p.n) / p.need)}%"></i>` : ''}</button>`;
+  }).join('')}</div>`;
+}
+
+const bigLead = (period, pn) => `1 January to 31 December ${esc(period)}. 100 squares, meant to last most of the year. Tap a square to see what it is, or read them all in the list below. They tick themselves from the dated entries in your diary, except 👀 things to spot on screen, which you tick yourself.${pn ? ` ${esc(pn)}'s board has no squares in common with yours. Fill yours first to win!` : ''}`;
+
+// The titles that count toward a square of the big board so far.
+function counted(sq, list, st) {
+  const keys = list.prog[sq.id].keys;
+  if (sq.need < 2 || !keys.length) return '';
+  return `<br><span class="muted">Counted: ${keys.slice(-12).reverse().map((k) => `<a href="${linkFor(k)}">${esc(st?.movies?.[k]?.title || 'Unknown')}</a>`).join(', ')}${keys.length > 12 ? ` and ${keys.length - 12} more` : ''}</span>`;
+}
+
+const SHOWN = { left: 'Still to do', close: 'Started', done: 'Done' };
+// Every square of the big board in words, by group.
+function bigList(crd, got, prog, { buddy, show, open }) {
+  const row = (x) => {
+    const p = prog[x.id], on = !!got[x.id];
+    return `<li><button type="button" class="brow ${on ? 'on' : ''} ${open === x.id ? 'open' : ''}" data-row="${esc(x.id)}"><i aria-hidden="true">${x.icon}</i><span>${esc(x.text.replace('{buddy}', buddy || 'someone'))}${!on && p.need > 1 ? `<span class="bar"><i style="width:${Math.round((100 * p.n) / p.need)}%"></i></span>` : ''}</span><b>${on ? '✓' : p.need > 1 ? `${p.n}/${p.need}` : ''}</b></button></li>`;
+  };
+  const wanted = (x) => (show === 'done' ? !!got[x.id] : show === 'close' ? !got[x.id] && prog[x.id].n > 0 : !got[x.id]);
+  const list = crd.squares.filter(wanted);
+  const share = (x) => prog[x.id].n / prog[x.id].need;
+  const body = show === 'close' ? `<ul class="brows">${[...list].sort((a, b) => share(b) - share(a)).map(row).join('')}</ul>`
+    : Object.entries(big.GROUPS).map(([g, name]) => { const of = crd.squares.filter((x) => x.group === g), xs = list.filter((x) => x.group === g); return xs.length ? `<h3>${esc(g === 'together' && buddy ? `Together with ${buddy}` : name)} <span class="muted small">${of.filter((x) => got[x.id]).length} of ${of.length}</span></h3><ul class="brows">${xs.map(row).join('')}</ul>` : ''; }).join('');
+  return `<section class="blist"><h2>All squares</h2>
+    <div class="filter-row" role="group" aria-label="Which squares">${Object.entries(SHOWN).map(([k, t]) => `<button type="button" class="chip ${k === show ? 'sel' : ''}" data-show="${k}">${t} (${crd.squares.filter((x) => (k === 'done' ? got[x.id] : k === 'close' ? !got[x.id] && prog[x.id].n > 0 : !got[x.id])).length})</button>`).join('')}</div>
+    ${list.length ? body : `<p class="muted">${show === 'done' ? 'Nothing yet.' : show === 'close' ? 'Nothing started yet.' : 'Every square is done!'}</p>`}</section>`;
+}
+
 export function bingoView(view, _, params) {
   const now = new Date();
-  const choices = [ym(now), ym(new Date(now.getFullYear(), now.getMonth() - 1, 1)), String(now.getFullYear())];
-  let period = /^\d{4}(-\d{2})?$/.test(params?.get('p') || '') ? params.get('p') : choices[0];
-  let open = '', openWho = 'me', showTheirs = false;
+  const thisYear = String(now.getFullYear()), lastYear = String(now.getFullYear() - 1);
+  const choices = [[ym(now), 'This month'], [ym(new Date(now.getFullYear(), now.getMonth() - 1, 1)), 'Last month'], [thisYear, 'This year']];
+  // Last year's card stays, with how the race ended.
+  if (db.getCouple('bingo')[cardKey(lastYear)] || partner.log()?.couple?.bingo?.[cardKey(lastYear)]) choices.push([lastYear, 'Last year']);
+  const asked = params?.get('p') || '';
+  // A card can't be opened before its month or year has started.
+  let period = /^\d{4}(-\d{2})?$/.test(asked) && asked <= (asked.length === 4 ? thisYear : ym(now)) ? asked : choices[0][0];
+  let show = 'left', open = '', openWho = 'me', showTheirs = false;
   // Wait for the partner's log, so the saved card has its together squares.
-  const keep = () => { if (!isOver(period, now) && !(partner.isOn() && !partner.log())) keepCard(period, partner.isOn()); };
+  const keep = () => { if (!isOver(period, now) && !(partner.isOn() && !partner.log())) keepCard(period, partner.isOn(), partner.log()); };
   const render = () => {
     keep();
     const { me, them } = both(period);
@@ -394,7 +455,7 @@ export function bingoView(view, _, params) {
       const verdict = win === 'me' ? '🏆 You won the race!' : win === 'them' ? `🏆 ${esc(pn)} won the race.` : win === 'tie' ? '🏆 You both filled your cards on the same day!' : '';
       race = `<section class="panel bingo-race">${verdict ? `<p class="bingo-verdict">${verdict}</p>` : ''}<p>${theirLine}</p>
         ${canSee ? `<button type="button" class="btn small" id="theirs">${showTheirs ? 'Hide' : 'Show'} ${esc(pn)}'s card</button>` : `<p class="muted small">You'll see ${esc(pn)}'s card when they fill it or the ${period.length === 4 ? 'year' : 'month'} is over.</p>`}
-        ${showTheirs && canSee ? grid(them.card, them.got, { buddy: partner.selfName() || 'you', who: 'them', open: openWho === 'them' ? open : '' }) : ''}
+        ${showTheirs && canSee ? grid(them.card, them.got, { prog: them.prog, buddy: partner.selfName() || 'you', who: 'them', open: openWho === 'them' ? open : '' }) : ''}
         <label class="check small"><input type="checkbox" id="secret" ${isSecret() ? 'checked' : ''}> Keep my progress secret from ${esc(pn)}</label>
         <p class="muted small">${isSecret() ? `${esc(pn)} only sees that you're playing, until you fill your card.` : `${esc(pn)} sees how many squares you have, but never which.`}</p></section>`;
     }
@@ -407,15 +468,18 @@ export function bingoView(view, _, params) {
     const seenNow = [...new Map([...db.getState().watches].filter((w) => (w.date || '').startsWith(period)).sort(db.byDateDesc).map((w) => [w.movieId, db.getState().movies[w.movieId]?.title || 'Unknown'])).entries()].slice(0, 40);
     const spotForm = () => (over ? '<span class="muted">not spotted</span>' : `<span class="spot-form"><label class="sr-only" for="spotIn">Seen in</label><select id="spotIn">${seenNow.map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join('')}<option value="">Something else</option></select> <button type="button" class="btn small primary" id="spot">Spotted it!</button></span>`);
     app.innerHTML = `<h1>Movie bingo</h1>
-      <div class="filter-row" role="group" aria-label="Card">${choices.map((p, i) => `<button type="button" class="chip ${p === period ? 'sel' : ''}" data-p="${p}">${['This month', 'Last month', 'This year'][i]}</button>`).join('')}</div>
-      <p class="muted small lead">${esc(periodName(period))}. Your own card: ★ squares come from what you usually watch${pn ? `, ♥ squares need ${esc(pn)}` : ''}, 👀 squares are things to spot on screen, the rest are for anyone. All but 👀 tick themselves from your diary.${pn ? ` ${esc(pn)} has a different card. Fill yours first to win!` : ' Can you fill the whole card?'}</p>
+      <div class="filter-row" role="group" aria-label="Card">${choices.map(([p, name]) => `<button type="button" class="chip ${p === period ? 'sel' : ''}" data-p="${p}">${name}</button>`).join('')}</div>
+      <p class="muted small lead">${me.card.big ? bigLead(period, pn) : `${esc(periodName(period))}. Your own card: ★ squares come from what you usually watch${pn ? `, ♥ squares need ${esc(pn)}` : ''}, 👀 squares are things to spot on screen, the rest are for anyone. All but 👀 tick themselves from your diary.${pn ? ` ${esc(pn)} has a different card. Fill yours first to win!` : ' Can you fill the whole card?'}`}</p>
       <div class="bingo-score"><span><b>${count(me.got)}</b> of ${total}${me.day ? ` · <b class="bingo-word">FULL CARD!</b>` : myLines ? ` · ${myLines === 1 ? '1 line' : `${myLines} lines`}` : ''}</span></div>
-      ${grid(me.card, me.got, { buddy: pn, open: openWho === 'me' ? open : '' })}
+      ${grid(me.card, me.got, { prog: me.prog, buddy: pn, open: openWho === 'me' ? open : '' })}
       ${sq && sq.hand && openWho === 'me' ? `<div class="small bingo-detail"><b>${esc(sq.text)}</b> (${esc(kindText(sq))}): ${hit ? `spotted${hit.w.movieId ? ` in <a href="${linkFor(hit.w.movieId)}">${esc(st?.movies?.[hit.w.movieId]?.title || 'Unknown')}</a>` : ''} on ${esc(dayName(hit.w.date))} <button type="button" class="link small" id="unspot">Undo</button>` : spotForm()}</div>`
-      : sq && !sq.free ? `<p class="small bingo-detail"><b>${esc(sq.text.replace('{buddy}', openWho === 'them' ? (partner.selfName() || 'you') : pn || 'someone'))}</b> (${esc(kindText(sq))}): ${hit ? `${hit.w ? `<a href="${linkFor(hit.w.movieId)}">${esc(st?.movies?.[hit.w.movieId]?.title || 'Unknown')}</a> on ${esc(dayName(hit.w.date))}` : 'done'}` : 'not yet'}</p>` : '<p class="small muted bingo-detail">Tap a square to see what ticked it. 👀 squares you tick yourself when you spot them.</p>'}
-      ${race}`;
+      : sq && !sq.free ? `<p class="small bingo-detail"><b>${esc(sq.text.replace('{buddy}', openWho === 'them' ? (partner.selfName() || 'you') : pn || 'someone'))}</b> (${esc(kindText(sq))}): ${hit ? `${hit.w ? `<a href="${linkFor(hit.w.movieId)}">${esc(st?.movies?.[hit.w.movieId]?.title || 'Unknown')}</a> on ${esc(dayName(hit.w.date))}` : 'done'}` : list.card.big && sq.need > 1 ? `${list.prog[sq.id].n} of ${sq.need}` : 'not yet'}${list.card.big ? counted(sq, list, st) : ''}</p>` : `<p class="small muted bingo-detail">${me.card.big ? 'Tap a square to see what it is and how far you are.' : 'Tap a square to see what ticked it.'} 👀 squares you tick yourself when you spot them.</p>`}
+      ${race}
+      ${me.card.big ? bigList(me.card, me.got, me.prog, { buddy: pn, show, open: openWho === 'me' ? open : '' }) : ''}`;
     app.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { period = b.dataset.p; open = ''; showTheirs = false; history.replaceState(null, '', `#/bingo?p=${period}`); render(); }));
     app.querySelectorAll('[data-sq]').forEach((b) => (b.onclick = () => { const same = open === b.dataset.sq && openWho === b.dataset.who; open = same ? '' : b.dataset.sq; openWho = b.dataset.who; render(); }));
+    app.querySelectorAll('[data-show]').forEach((b) => (b.onclick = () => { show = b.dataset.show; render(); }));
+    app.querySelectorAll('[data-row]').forEach((b) => (b.onclick = () => { open = b.dataset.row; openWho = 'me'; render(); app.querySelector('.bingo-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }));
     const t = app.querySelector('#theirs'); if (t) t.onclick = () => { showTheirs = !showTheirs; render(); };
     const sp = app.querySelector('#spot');
     if (sp) sp.onclick = () => { db.setCouple('bingo', `${period}|${open}`, { key: app.querySelector('#spotIn').value, date: todayStr(), off: false }); };

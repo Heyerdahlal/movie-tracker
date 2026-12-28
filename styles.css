@@ -946,6 +946,30 @@ i.hm-1 { background: #5a4520 !important; } i.hm-2 { background: #9a7428 !importa
 .bingo-word { letter-spacing: .05em; }
 .bingo-detail { min-height: 2.6em; }
 
+/* The big yearly board: pictures on a phone, words when there is room */
+.bingo-10 { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
+.bingo-10 .bsq { border-radius: 6px; padding: 2px; font-size: 0.62rem; line-height: 1.15; }
+.bingo-10 .bico { font-style: normal; font-size: 1.05rem; line-height: 1; }
+.bingo-10 .btxt, .bingo-10 .bkind { display: none; }
+.bingo-10 .bsq:not(.on) .bico { opacity: .75; }
+.bingo-10 .bmark { top: 1px; right: 2px; font-size: 0.6rem; }
+.bfill { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); }
+@media (min-width: 860px) {
+  .bingo-10 { gap: 5px; }
+  .bingo-10 .bsq { align-content: center; gap: 4px; padding: 4px; }
+  .bingo-10 .btxt, .bingo-10 .bkind { display: block; }
+  .bingo-10 .btxt { overflow-wrap: anywhere; }
+}
+.blist h3 { margin: 16px 0 6px; font-size: 1rem; }
+.brows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+@media (min-width: 720px) { .brows { grid-template-columns: 1fr 1fr; } }
+.brow { width: 100%; height: 100%; display: flex; align-items: center; gap: 10px; text-align: left; font: inherit; font-size: 0.9rem; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; cursor: pointer; }
+.brow > i { font-style: normal; flex: none; width: 1.5em; text-align: center; }
+.brow > span { flex: 1; min-width: 0; }
+.brow > b { flex: none; color: var(--accent); }
+.brow.open { outline: 2px solid var(--accent); }
+.brow .bar { display: block; margin-top: 5px; }
+
 /* ---- Episode heatmap ---- */
 .ep-map-link { margin-top: 8px; display: inline-block; }
 .ep-scroll { overflow-x: auto; }
