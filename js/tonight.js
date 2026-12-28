@@ -222,7 +222,13 @@ export function rewatchView(view, _, params) {
 }
 
 // Home: a short row when something is due.
+// The switch under "Choose what Home shows". Kept in the log, so it follows you
+// to every device; your partner has their own.
+export const rewatchOn = () => db.getCouple('home').prefs?.rewatch !== false;
+export const setRewatch = (on) => db.setCouple('home', 'prefs', { rewatch: on });
+
 export function homeRewatch() {
+  if (!rewatchOn()) return '';
   const { due, undated } = rewatches(3);
   const list = [...due, ...undated.filter((x) => x.score >= 9.5)].slice(0, 10);
   if (!list.length) return '';

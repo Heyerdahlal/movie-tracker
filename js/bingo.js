@@ -298,6 +298,45 @@ export function makeBoard(period, other = null, onStep = () => {}) {
   return making;
 }
 
+// A dry run of next year's boards, yours and your partner's, on the real logs and
+// the real film database. Saves nothing and gives nothing away: it only names
+// squares that have too few films, and those never get on a board.
+export async function testBoards(period, other = null, onStep = () => {}) {
+  const me = db.getState();
+  const tools = { seeded, shuffleWith };
+  const prof = (st, saved = null) => ({ ...profile(period, st), saved });
+  const sides = [{ who: 'me', self: me, them: other }, ...(other ? [{ who: 'them', self: other, them: me }] : [])];
+  for (const s of sides) s.list = big.candidates(period, prof(s.self), s.them ? prof(s.them) : null, tools);
+  const total = sides.reduce((n, s) => n + s.list.length, 0);
+  let before = 0, first = null;
+  const out = [];
+  for (const s of sides) {
+    const mine = find.seenIn(s.self), both = new Set([...mine, ...find.seenIn(s.them)]);
+    const few = [], missed = [];
+    const ok = await find.doable(s.list, (sq) => (sq.kind === 'together' ? both : mine), (n, _, sq, found) => {
+      if (found == null) missed.push(sq.text); else if (found < find.roomFor(sq.need)) few.push({ text: sq.text, found, room: find.roomFor(sq.need) });
+      onStep(before + n, total);
+    });
+    before += s.list.length;
+    // The second board is drawn as if the first was already saved, like on the day.
+    const crd = big.build(period, prof(s.self), s.them ? prof(s.them, first) : null, tools, ok);
+    first = big.pack(crd);
+    out.push({ who: s.who, squares: crd.squares.length, plain: crd.squares.filter(big.isFill).length, checked: s.list.length, few, missed });
+  }
+  return out;
+}
+
+function testReport(period, res, pn) {
+  const name = (r) => (r.who === 'me' ? 'Your board' : `${pn}'s board`);
+  const lines = [`Bingo ${period} test`];
+  for (const r of res) {
+    lines.push('', `${name(r)}: ${r.squares - r.plain} of ${big.SIZE * big.SIZE} squares filled properly${r.plain ? `, ${r.plain} with a plain "finish titles" square instead` : ''}. ${r.few.length} of ${r.checked} checked squares had too few films and stay off the board.`);
+    for (const x of r.few) lines.push(`- ${x.text.replace('{buddy}', 'your partner')}: found ${x.found}, wanted ${x.room}`);
+    if (r.missed.length) lines.push(`Could not look up: ${r.missed.join('; ')}`);
+  }
+  return lines.join('\n');
+}
+
 // Ticks for one log on a card: { squareId: entry that ticked it }.
 // c: { buddy: the partner's name, other: the partner's log }.
 export function ticks(period, c = {}, state = db.getState(), crd = cardFor(period, state, !!c.other, c.other)) {
@@ -517,7 +556,8 @@ export function bingoView(view, _, params) {
       : '<p class="muted small">Nothing you haven\'t seen is available right now.</p>';
     const more = el.querySelector('#moreIdeas'); if (more) more.onclick = () => { y.n = y.n + 8 >= y.list.length ? 0 : y.n + 8; paintIdeas(sq); };
   };
-  const render = () => {
+  const render = () => { draw(); paintTest(); };
+  const draw = () => {
     if (big.isBig(period) && !isOver(period, now) && !savedCard(period, db.getState())) { makingPage(); return; }
     keep();
     const { me, them } = both(period);
@@ -565,6 +605,36 @@ export function bingoView(view, _, params) {
     const un = app.querySelector('#unspot');
     if (un) un.onclick = () => { const id = `${period}|${open}`; const prev = db.getCouple('bingo')[id]; db.setCouple('bingo', id, { ...prev, off: true }); toast('Unticked', () => db.setCouple('bingo', id, { ...prev, off: false })); };
     const sc = app.querySelector('#secret'); if (sc) sc.onchange = () => db.setCouple('bingo', 'prefs', { secret: sc.checked });
+  };
+  // In December: try next year's board before it opens.
+  const next = String(now.getFullYear() + 1);
+  const test = { busy: false, step: '', text: '', failed: '' };
+  const paintTest = () => {
+    if (now.getMonth() !== 11 || !big.isBig(next)) return;
+    let el = app.querySelector('#boardTest');
+    if (!el) { el = document.createElement('section'); el.id = 'boardTest'; el.className = 'panel'; app.append(el); }
+    const wait = partner.isOn() && !partner.log();
+    el.innerHTML = `<h2>The ${next} board</h2>
+      <p class="small">It opens on 1 January. You can test now that it fills up with films you haven't seen and can watch where you live. Nothing is saved, and the squares on your board stay a surprise.</p>
+      ${test.busy ? `<p class="muted small" id="testStep" role="status">${esc(test.step)}</p>` : ''}${test.failed ? `<p class="small">${esc(test.failed)}</p>` : ''}
+      ${test.text ? `<pre class="test-report">${esc(test.text)}</pre>` : ''}
+      <div class="row"><button type="button" class="btn" id="testBoard" ${test.busy || wait ? 'disabled' : ''}>${test.text ? 'Test again' : 'Test my board'}</button>${test.text ? '<button type="button" class="btn" id="copyTest">Copy result</button>' : ''}</div>
+      ${test.text ? '<p class="muted small">Copy the result and paste it to Claude if something looks off.</p>' : ''}`;
+    el.querySelector('#testBoard').onclick = async () => {
+      Object.assign(test, { busy: true, step: 'Starting…', text: '', failed: '' });
+      paintTest();
+      try {
+        const res = await testBoards(next, partner.isOn() ? partner.log() : null, (n, of) => { test.step = `${n} of ${of} squares checked`; const p = app.querySelector('#testStep'); if (p) p.textContent = test.step; });
+        test.text = testReport(next, res, partner.name());
+      } catch (e) { test.failed = e.message === 'NO_KEY' ? 'Add your TMDB token in Settings first.' : "Couldn't reach the film database. Check your connection and try again."; }
+      test.busy = false;
+      if (!view.dead) paintTest();
+    };
+    const copy = el.querySelector('#copyTest');
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(test.text); toast('Result copied'); }
+      catch { getSelection().selectAllChildren(el.querySelector('.test-report')); toast('Selected. Copy it from here.'); }
+    };
   };
   view.refresh = render;
   view.partner = true;
