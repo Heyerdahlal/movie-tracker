@@ -1522,15 +1522,18 @@ await test('Tonight suggests new titles on your services, also with an empty wat
   await a.page.waitForSelector('.tonight-pick');
   const keys = await a.page.$$eval('.row-scroll a.mini', (x) => x.map((e) => Number(e.hash.split('/').pop())));
   assert(keys.length > 1 && keys.every((k) => k % 2), `only what Netflix has: ${keys}`);
-  assert(/New for you\. .*Horror/s.test(await a.page.innerText('.tonight-pick')), await a.page.innerText('.tonight-pick'));
+  assert(keys[0] > 7100 && keys[0] < 7200, `what fits recent horror comes first: ${keys}`);
+  // The pick itself is random, so the reason can name any title in the log.
+  assert(/New for you\. .*(Horror \d|The Lion King|The Fox and the Hound)/s.test(await a.page.innerText('.tonight-pick')), await a.page.innerText('.tonight-pick'));
   assert(!(await a.page.$('[data-from]')), 'no choice of source when there is only one');
   // With something on the watchlist, both are there and can be told apart.
   await a.page.evaluate(async () => { const db = await import('/js/db.js'); db.saveMovieLite({ id: 555, title: 'My Own Pick', year: '2001', genres: ['Drama'], releaseDate: '2001-01-01', runtime: 90 }); db.setWatchlist('555', true); });
   await a.page.waitForSelector('[data-from="mine"]');
   await a.page.click('[data-from="mine"]');
-  assert(/My Own Pick/.test(await a.page.innerText('.tonight-pick')), 'my list only');
+  // By address: the pretend TMDB renames the film when its details are filled in.
+  assert(await a.page.$('.tonight-pick a[href="#/movie/555"]'), `my list only: ${await a.page.innerText('.tonight-pick')}`);
   await a.page.click('[data-from="new"]');
-  assert(!/My Own Pick/.test(await text(a.page)), 'new only');
+  assert(await a.page.$('.tonight-pick') && !(await a.page.$('a[href="#/movie/555"]')), 'new only');
   noErrors(a.errors, 'tonight');
   await a.close();
 });

@@ -95,8 +95,10 @@ export function tonightView(view) {
     if (!list.length) return null;
     let pool = list.filter((c) => !shown.has(c.key));
     if (!pool.length) { shown.clear(); pool = list; }
-    // Shows you're in the middle of get a small nudge, so they don't sit unfinished.
-    const weighted = pool.flatMap((c) => (c.watching ? [c, c] : [c]));
+    // Shows you're in the middle of get a small nudge, so they don't sit unfinished,
+    // and so do the new titles that fit you best.
+    const best = new Set(sugg.slice(0, 6).map((c) => c.key));
+    const weighted = pool.flatMap((c) => (c.watching ? [c, c] : best.has(c.key) ? [c, c, c] : [c]));
     const c = weighted[Math.floor(Math.random() * weighted.length)];
     shown.add(c.key);
     return c.key;
