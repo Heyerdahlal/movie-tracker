@@ -19,9 +19,11 @@
 
 import * as db from './db.js';
 import * as big from './bingo-year.js';
+import * as find from './bingo-find.js';
+import * as tmdb from './tmdb.js';
 import * as partner from './partner.js';
 import * as stats from './stats.js';
-import { app, esc, linkFor, todayStr, toast } from './ui.js';
+import { app, esc, linkFor, poster, todayStr, toast } from './ui.js';
 
 const ASIA = new Set(['JP', 'KR', 'CN', 'HK', 'TW', 'IN', 'TH', 'ID', 'PH', 'VN', 'MY', 'SG']);
 const NORDIC = new Set(['NO', 'SE', 'DK', 'FI', 'IS']);
@@ -210,8 +212,8 @@ function profile(period, state) {
 
 // One person's card. kind: 'mine' (from their habits), 'together' or 'any'.
 // other: the partner's log, which the big yearly board uses to share nothing with theirs.
-export function card(period, { self = db.getState(), duo = partner.isOn(), other = null } = {}) {
-  if (big.isBig(period)) return big.build(period, profile(period, self), duo && other ? profile(period, other) : null, { seeded, shuffleWith });
+export function card(period, { self = db.getState(), duo = partner.isOn(), other = null, ok = null } = {}) {
+  if (big.isBig(period)) return big.build(period, profile(period, self), duo && other ? profile(period, other) : null, { seeded, shuffleWith }, ok);
   const size = period.length === 4 ? 5 : 4;
   const total = size * size - (size === 5 ? 1 : 0);
   const shuffle = shuffleWith(seeded(`bingo:${period}:${seedOf(self)}`));
@@ -224,7 +226,7 @@ export function card(period, { self = db.getState(), duo = partner.isOn(), other
   const special = shuffle(SPOTS.filter((x) => x.for !== 'any' && kinds.has(x.for))).slice(0, Math.floor(nSpot / 2));
   const spots = [...special, ...shuffle(SPOTS.filter((x) => x.for === 'any'))].slice(0, nSpot).map((x) => ({ ...x, kind: 'spot', hand: true }));
   const used = new Set([...mine, ...together].map((x) => x.text));
-  const general = shuffle(SQUARES.filter((x) => !used.has(x.text))).slice(0, total - mine.length - together.length - spots.length).map((x) => ({ ...x, kind: 'any' }));
+  const general = shuffle(SQUARES.filter((x) => !used.has(x.text) && (x.id !== 'rewatch' || period < '2027'))).slice(0, total - mine.length - together.length - spots.length).map((x) => ({ ...x, kind: 'any' }));
   const picks = shuffle([...mine, ...together, ...spots, ...general]);
   if (size === 5) picks.splice(12, 0, { id: 'free', text: 'Free square', free: true, kind: 'any' });
   return { size, squares: picks };
@@ -263,20 +265,37 @@ function rebuild(saved) {
 // details are refreshed. Saved in each person's own log the first time they
 // open it; until then it is worked out.
 const cardKey = (period) => `card:${period}`;
-// A small card saved for a big-board year (by a phone that hadn't updated yet) doesn't count.
+// A card saved for a big-board year by a phone that hadn't updated yet (small, or not checked) doesn't count.
 function savedCard(period, state) {
   const c = state?.couple?.bingo?.[cardKey(period)];
-  return c?.squares?.length && (!big.isBig(period) || c.size === big.SIZE) ? c : null;
+  return c?.squares?.length && (!big.isBig(period) || (c.size === big.SIZE && c.checked)) ? c : null;
 }
 export function cardFor(period, state, duo, other = null) {
   const saved = savedCard(period, state);
   return saved ? rebuild(saved) : card(period, { self: state, duo, other });
 }
 export function keepCard(period, duo, other = null) {
+  if (big.isBig(period)) return; // made by makeBoard
   if (savedCard(period, db.getState())) return;
   const c = card(period, { self: db.getState(), duo, other });
-  if (c.big) { db.setCouple('bingo', cardKey(period), big.pack(c)); return; }
   db.setCouple('bingo', cardKey(period), { size: c.size, squares: c.squares.map((x) => ({ id: x.id, text: x.text })) });
+}
+
+// Make this person's big yearly board and save it: check which squares can be
+// done with titles they haven't seen (for ♥ squares: neither has), then draw.
+// Needs a connection. onStep(done, total).
+let making = null;
+export function makeBoard(period, other = null, onStep = () => {}) {
+  if (making) return making;
+  making = (async () => {
+    const self = db.getState();
+    const mine = find.seenIn(self), both = new Set([...mine, ...find.seenIn(other)]);
+    const list = big.candidates(period, profile(period, self), other ? profile(period, other) : null, { seeded, shuffleWith });
+    const ok = await find.doable(list, (sq) => (sq.kind === 'together' ? both : mine), onStep);
+    if (savedCard(period, db.getState())) return; // another device got there first
+    db.setCouple('bingo', cardKey(period), big.pack(card(period, { self: db.getState(), duo: !!other, other, ok })));
+  })().finally(() => { making = null; });
+  return making;
 }
 
 // Ticks for one log on a card: { squareId: entry that ticked it }.
@@ -372,7 +391,7 @@ function both(period) {
       return { card: crd, ...tally(period, { buddy: partner.selfName() || 'you', other: myState }, st, crd) };
     });
   }
-  const out = { me: { card: myCard, ...mine, day: filledOn(myCard, mine.got) }, them: them && { ...them, day: filledOn(them.card, them.got) } };
+  const out = { me: { card: myCard, ...mine, day: filledOn(myCard, mine.got) }, them: them && { ...them, day: filledOn(them.card, them.got), unopened: big.isBig(period) && !savedCard(period, theirLog) } };
   memo = { key, theirLog, out };
   return out;
 }
@@ -397,7 +416,7 @@ function grid(crd, got, { open = '', buddy = '', who = 'me', prog = null } = {})
 }
 
 // The big yearly board: 100 small squares. On a phone each shows its picture
-// and how full it is, and a tap tells what it is; on a wide screen the text fits.
+// and how full it is, and a tap tells what it is and suggests titles; on a wide screen the text fits.
 function bigGrid(crd, got, prog, { open, buddy, who }) {
   return `<div class="bingo bingo-10">${crd.squares.map((x) => {
     const on = !!got[x.id], p = prog?.[x.id] || { n: 0, need: x.need };
@@ -407,7 +426,7 @@ function bigGrid(crd, got, prog, { open, buddy, who }) {
   }).join('')}</div>`;
 }
 
-const bigLead = (period, pn) => `1 January to 31 December ${esc(period)}. 100 squares, meant to last most of the year. Tap a square to see what it is, or read them all in the list below. They tick themselves from the dated entries in your diary, except 👀 things to spot on screen, which you tick yourself.${pn ? ` ${esc(pn)}'s board has no squares in common with yours. Fill yours first to win!` : ''}`;
+const bigLead = (period, pn) => `1 January to 31 December ${esc(period)}. 100 squares, meant to last most of the year. Tap a square to see what it is and get titles you haven't seen, or read them all in the list below. They tick themselves from the dated entries in your diary, except 👀 things to spot on screen, which you tick yourself.${pn ? ` ${esc(pn)}'s board has no squares in common with yours. Fill yours first to win!` : ''}`;
 
 // The titles that count toward a square of the big board so far.
 function counted(sq, list, st) {
@@ -445,7 +464,61 @@ export function bingoView(view, _, params) {
   let show = 'left', open = '', openWho = 'me', showTheirs = false;
   // Wait for the partner's log, so the saved card has its together squares.
   const keep = () => { if (!isOver(period, now) && !(partner.isOn() && !partner.log())) keepCard(period, partner.isOn(), partner.log()); };
+  let step = '', failed = '';
+  // The big board is checked against your log and what's available before it is
+  // first shown, which takes a little while.
+  const make = () => {
+    const other = partner.isOn() ? partner.log() : null;
+    if (partner.isOn() && !other) return;
+    failed = ''; step = 'Starting…';
+    makeBoard(period, other, (n, of) => { step = `${n} of ${of} squares checked`; const el = app.querySelector('#makeStep'); if (el) el.textContent = step; })
+      .catch((e) => { failed = e.message === 'NO_KEY' ? 'Add your TMDB token in Settings first.' : "Couldn't reach the film database. Check your connection and try again."; })
+      .finally(() => { step = ''; if (!view.dead) render(); });
+  };
+  const makingPage = () => {
+    if (!step && !failed) make();
+    const wait = partner.isOn() && !partner.log();
+    app.innerHTML = `<h1>Movie bingo</h1>${chips()}
+      <section class="panel"><h2>Making your ${esc(period)} board</h2>
+      ${failed ? `<p>${esc(failed)}</p><button type="button" class="btn primary" id="makeAgain">Try again</button>` : `<p>Checking that every square can be done with titles you haven't seen and can watch where you live. This happens once and can take a minute.</p><p class="muted small" id="makeStep" role="status">${wait ? `Getting ${esc(partner.name())}'s log first, so your boards don't share squares.` : esc(step)}</p>`}</section>`;
+    bindChips();
+    const again = app.querySelector('#makeAgain'); if (again) again.onclick = () => { failed = ''; render(); };
+  };
+  const chips = () => `<div class="filter-row" role="group" aria-label="Card">${choices.map(([p, name]) => `<button type="button" class="chip ${p === period ? 'sel' : ''}" data-p="${p}">${name}</button>`).join('')}</div>`;
+  const bindChips = () => app.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { period = b.dataset.p; open = ''; showTheirs = false; history.replaceState(null, '', `#/bingo?p=${period}`); render(); }));
+  // Titles for the open square.
+  const ideas = new Map(); // square id -> { list, at, busy, asked }
+  const loadIdeas = async (sq) => {
+    const x = { list: null, n: 0, failed: false };
+    ideas.set(sq.id, x);
+    try {
+      const seen = find.seenIn(db.getState());
+      if (sq.kind === 'together') for (const k of find.seenIn(partner.log())) seen.add(k);
+      const late = sq.find.later && { ...sq, find: { ...sq.find, q: { from: `${period}-01-01`, to: `${period}-12-31` } } };
+      x.list = await find.whereToWatch(await find.titlesFor(late || sq, seen, 24));
+    } catch { x.failed = true; }
+    if (!view.dead && open === sq.id) paintIdeas(sq);
+  };
+  const paintIdeas = (sq) => {
+    const el = app.querySelector('#ideas');
+    if (!el) return;
+    const x = ideas.get(sq.id);
+    if (!x) {
+      if (!tmdb.hasKey()) { el.innerHTML = ''; return; }
+      // Title hunts are fun to work out yourself, so those only show on request.
+      if (sq.group === 'title') { el.innerHTML = '<button type="button" class="btn small" id="hint">Give me some ideas</button>'; el.querySelector('#hint').onclick = () => { loadIdeas(sq); paintIdeas(sq); }; return; }
+      loadIdeas(sq);
+    }
+    const y = ideas.get(sq.id);
+    if (y.failed) { el.innerHTML = '<p class="muted small">Couldn\'t look up titles. <button type="button" class="link small" id="retry">Try again</button></p>'; el.querySelector('#retry').onclick = () => { ideas.delete(sq.id); loadIdeas(sq); paintIdeas(sq); }; return; }
+    if (!y.list) { el.innerHTML = '<p class="muted small">Finding titles you haven\'t seen…</p>'; return; }
+    const show8 = y.list.slice(y.n, y.n + 8);
+    el.innerHTML = show8.length ? `<h3>${sq.kind === 'together' && partner.isOn() ? 'Neither of you has seen' : "You haven't seen"}</h3><ul class="grid ideas">${show8.map(({ it, where }) => `<li><a href="${linkFor(find.keyOf(it))}">${poster(it.posterPath, it.title)}<b>${esc(it.title)}</b><span class="muted small">${esc(it.year)} · ${esc(where)}</span></a></li>`).join('')}</ul>${y.list.length > 8 ? '<button type="button" class="btn small" id="moreIdeas">Show others</button>' : ''}`
+      : '<p class="muted small">Nothing you haven\'t seen is available right now.</p>';
+    const more = el.querySelector('#moreIdeas'); if (more) more.onclick = () => { y.n = y.n + 8 >= y.list.length ? 0 : y.n + 8; paintIdeas(sq); };
+  };
   const render = () => {
+    if (big.isBig(period) && !isOver(period, now) && !savedCard(period, db.getState())) { makingPage(); return; }
     keep();
     const { me, them } = both(period);
     const pn = partner.isOn() ? partner.name() : '';
@@ -456,7 +529,7 @@ export function bingoView(view, _, params) {
     const myLines = lines(me.card, me.got);
     let race = '';
     if (them) {
-      const theirLine = them.day ? `${esc(pn)} filled their card on ${esc(dayName(them.day))}.` : theirSecret() && !over ? `${esc(pn)} is keeping their progress secret 🤫` : `${esc(pn)}: <b>${count(them.got)}</b> of ${them.card.squares.filter((x) => !x.free).length}`;
+      const theirLine = them.unopened ? `${esc(pn)} hasn't opened this year's board yet.` : them.day ? `${esc(pn)} filled their card on ${esc(dayName(them.day))}.` : theirSecret() && !over ? `${esc(pn)} is keeping their progress secret 🤫` : `${esc(pn)}: <b>${count(them.got)}</b> of ${them.card.squares.filter((x) => !x.free).length}`;
       const verdict = win === 'me' ? '🏆 You won the race!' : win === 'them' ? `🏆 ${esc(pn)} won the race.` : win === 'tie' ? '🏆 You both filled your cards on the same day!' : '';
       race = `<section class="panel bingo-race">${verdict ? `<p class="bingo-verdict">${verdict}</p>` : ''}<p>${theirLine}</p>
         ${canSee ? `<button type="button" class="btn small" id="theirs">${showTheirs ? 'Hide' : 'Show'} ${esc(pn)}'s card</button>` : `<p class="muted small">You'll see ${esc(pn)}'s card when they fill it or the ${period.length === 4 ? 'year' : 'month'} is over.</p>`}
@@ -473,15 +546,16 @@ export function bingoView(view, _, params) {
     const seenNow = [...new Map([...db.getState().watches].filter((w) => (w.date || '').startsWith(period)).sort(db.byDateDesc).map((w) => [w.movieId, db.getState().movies[w.movieId]?.title || 'Unknown'])).entries()].slice(0, 40);
     const spotForm = () => (over ? '<span class="muted">not spotted</span>' : `<span class="spot-form"><label class="sr-only" for="spotIn">Seen in</label><select id="spotIn">${seenNow.map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join('')}<option value="">Something else</option></select> <button type="button" class="btn small primary" id="spot">Spotted it!</button></span>`);
     app.innerHTML = `<h1>Movie bingo</h1>
-      <div class="filter-row" role="group" aria-label="Card">${choices.map(([p, name]) => `<button type="button" class="chip ${p === period ? 'sel' : ''}" data-p="${p}">${name}</button>`).join('')}</div>
+      ${chips()}
       <p class="muted small lead">${me.card.big ? bigLead(period, pn) : `${esc(periodName(period))}. Your own card: ★ squares come from what you usually watch${pn ? `, ♥ squares need ${esc(pn)}` : ''}, 👀 squares are things to spot on screen, the rest are for anyone. All but 👀 tick themselves from your diary.${pn ? ` ${esc(pn)} has a different card. Fill yours first to win!` : ' Can you fill the whole card?'}`}</p>
       <div class="bingo-score"><span><b>${count(me.got)}</b> of ${total}${me.day ? ` · <b class="bingo-word">FULL CARD!</b>` : myLines ? ` · ${myLines === 1 ? '1 line' : `${myLines} lines`}` : ''}</span></div>
       ${grid(me.card, me.got, { prog: me.prog, buddy: pn, open: openWho === 'me' ? open : '' })}
       ${sq && sq.hand && openWho === 'me' ? `<div class="small bingo-detail"><b>${esc(sq.text)}</b> (${esc(kindText(sq))}): ${hit ? `spotted${hit.w.movieId ? ` in <a href="${linkFor(hit.w.movieId)}">${esc(st?.movies?.[hit.w.movieId]?.title || 'Unknown')}</a>` : ''} on ${esc(dayName(hit.w.date))} <button type="button" class="link small" id="unspot">Undo</button>` : spotForm()}</div>`
-      : sq && !sq.free ? `<p class="small bingo-detail"><b>${esc(sq.text.replace('{buddy}', openWho === 'them' ? (partner.selfName() || 'you') : pn || 'someone'))}</b> (${esc(kindText(sq))}): ${hit ? `${hit.w ? `<a href="${linkFor(hit.w.movieId)}">${esc(st?.movies?.[hit.w.movieId]?.title || 'Unknown')}</a> on ${esc(dayName(hit.w.date))}` : 'done'}` : list.card.big && sq.need > 1 ? `${list.prog[sq.id].n} of ${sq.need}` : 'not yet'}${list.card.big ? counted(sq, list, st) : ''}</p>` : `<p class="small muted bingo-detail">${me.card.big ? 'Tap a square to see what it is and how far you are.' : 'Tap a square to see what ticked it.'} 👀 squares you tick yourself when you spot them.</p>`}
+      : sq && !sq.free ? `<p class="small bingo-detail"><b>${esc(sq.text.replace('{buddy}', openWho === 'them' ? (partner.selfName() || 'you') : pn || 'someone'))}</b> (${esc(kindText(sq))}): ${hit ? `${hit.w ? `<a href="${linkFor(hit.w.movieId)}">${esc(st?.movies?.[hit.w.movieId]?.title || 'Unknown')}</a> on ${esc(dayName(hit.w.date))}` : 'done'}` : list.card.big && sq.need > 1 ? `${list.prog[sq.id].n} of ${sq.need}` : 'not yet'}${list.card.big ? counted(sq, list, st) : ''}</p><div id="ideas"></div>` : `<p class="small muted bingo-detail">${me.card.big ? 'Tap a square to see what it is and how far you are.' : 'Tap a square to see what ticked it.'} 👀 squares you tick yourself when you spot them.</p>`}
       ${race}
       ${me.card.big ? bigList(me.card, me.got, me.prog, { buddy: pn, show, open: openWho === 'me' ? open : '' }) : ''}`;
-    app.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { period = b.dataset.p; open = ''; showTheirs = false; history.replaceState(null, '', `#/bingo?p=${period}`); render(); }));
+    bindChips();
+    if (sq?.find && openWho === 'me' && !hit && !over) paintIdeas(sq);
     app.querySelectorAll('[data-sq]').forEach((b) => (b.onclick = () => { const same = open === b.dataset.sq && openWho === b.dataset.who; open = same ? '' : b.dataset.sq; openWho = b.dataset.who; render(); }));
     app.querySelectorAll('[data-show]').forEach((b) => (b.onclick = () => { show = b.dataset.show; render(); }));
     app.querySelectorAll('[data-row]').forEach((b) => (b.onclick = () => { open = b.dataset.row; openWho = 'me'; render(); app.querySelector('.bingo-detail')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }));

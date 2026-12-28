@@ -10,12 +10,17 @@
 // from their own half, plus squares from their own habits. A habit you share
 // goes to whoever watches the larger share of it.
 //
-// House rules for squares: none may reward giving a rating, need an outing, or
-// wait for the other person to do something first. The wording has to be clear
-// on its own. Only dated diary entries count.
+// House rules for squares: none may reward giving a rating, need an outing, a
+// rewatch, or wait for the other person to do something first. The wording has
+// to be clear on its own. Only dated diary entries count.
+//
+// Before a board is saved, every square that names a country, person, genre,
+// theme and so on is checked against that person's log and what can be watched
+// in their region (js/bingo-find.js). One without enough unseen titles is left out.
 
 import * as db from './db.js';
 import * as stats from './stats.js';
+import { MOVIE_GENRES, TV_GENRES } from './tmdb.js';
 
 export const BIG_FROM = 2027;
 export const isBig = (period) => period.length === 4 && Number(period) >= BIG_FROM;
@@ -30,7 +35,10 @@ const runtime = (e) => Number(e.m?.runtime) || 0;
 const title = (e) => String(e.m?.title || '');
 const lang = (e) => e.m?.originalLanguage || '';
 const country = (e) => db.countriesOf(e.m);
-const people = (m) => [...(m?.directors || []), ...(m?.cast || []).slice(0, 6)];
+const from = (e) => (e.m?.origin?.length ? e.m.origin : e.m?.countries || []);
+const idOf = (list, g) => Object.keys(list).find((k) => list[k] === g);
+const years = (a, b) => ({ ...(a > 1900 ? { from: `${a}-01-01` } : {}), ...(b < 2099 ? { to: `${b}-12-31` } : {}) });
+const people = (m) => [...(m?.directors || []), ...(m?.cast || [])];
 const buddy = (e, c) => !!c.buddy && (e.w.with || []).some((n) => norm(n) === norm(c.buddy));
 const flag = (cc) => String.fromCodePoint(...[...cc].map((x) => 127397 + x.charCodeAt(0)));
 const pad = (n) => String(n).padStart(2, '0');
@@ -49,6 +57,7 @@ const weekendOf = (d) => { const wd = new Date(`${d}T12:00`).getDay(); return wd
 //   days  a day only counts once it holds this many different titles
 //   run   days in a row
 //   hand  ticked by hand
+//   find  how to look up titles for it (js/bingo-find.js)
 // topic: what the square is about, so a habit square never doubles it.
 
 const COUNTRIES = { FR: 'France', DE: 'Germany', ES: 'Spain', IT: 'Italy', DK: 'Denmark', SE: 'Sweden', FI: 'Finland', IS: 'Iceland', PL: 'Poland', CZ: 'the Czech Republic', HU: 'Hungary', RO: 'Romania', GR: 'Greece', TR: 'Turkey', IR: 'Iran', IL: 'Israel', IN: 'India', TH: 'Thailand', ID: 'Indonesia', PH: 'the Philippines', VN: 'Vietnam', CN: 'China', TW: 'Taiwan', HK: 'Hong Kong', AU: 'Australia', NZ: 'New Zealand', ZA: 'South Africa', NG: 'Nigeria', MA: 'Morocco', BR: 'Brazil', MX: 'Mexico', AR: 'Argentina', CL: 'Chile', CO: 'Colombia', IE: 'Ireland', BE: 'Belgium', NL: 'the Netherlands', AT: 'Austria', CH: 'Switzerland', PT: 'Portugal', UA: 'Ukraine', CA: 'Canada' };
@@ -76,11 +85,11 @@ const DECADES = { 1930: 3, 1940: 4, 1950: 5, 1960: 6, 1970: 8, 1980: 12, 1990: 1
 const LANGS = { fr: 5, es: 5, de: 4, it: 4, sv: 4, da: 4, no: 6, ja: 8, ko: 8, hi: 3, cn: 4, zh: 4 };
 
 const THEMES = [
-  ['heist', '💰', 3, 'heist films', /heist/], ['vampire', '🧛', 3, 'vampire films', /vampire/], ['zombie', '🧟', 3, 'zombie films', /zombie/], ['dino', '🦖', 2, 'dinosaur films', /dinosaur/],
-  ['time', '⏳', 4, 'time travel films', /time travel/], ['hero', '🦸', 8, 'superhero films', /superhero/], ['fight', '🥋', 4, 'martial arts films', /martial arts/], ['footage', '📹', 2, 'found footage films', /found footage/],
-  ['samurai', '⚔️', 2, 'samurai films', /samurai/], ['spy', '🕵️', 4, 'spy films', /^spy$/], ['robot', '🤖', 4, 'robot films', /robot/], ['musical', '🎶', 5, 'musicals', /musical/],
-  ['book', '📚', 20, 'films based on a book', /based on (novel|book)/], ['comic', '💬', 8, 'films based on a comic or manga', /based on (comic|manga)/], ['true', '📰', 10, 'films based on a true story', /based on true story/], ['game', '🎮', 3, 'films based on a video game', /based on video game/],
-  ['killer', '🔪', 5, 'serial killer films', /serial killer/], ['dystopia', '🏚️', 5, 'dystopian films', /dystopia/], ['ai', '🧠', 3, 'films about artificial intelligence', /artificial intelligence/], ['monster', '🦑', 3, 'giant monster films', /kaiju|giant monster/], ['slasher', '🩸', 4, 'slasher films', /slasher/],
+  ['heist', '💰', 3, 'heist films', /heist/, ['heist']], ['vampire', '🧛', 3, 'vampire films', /vampire/, ['vampire']], ['zombie', '🧟', 3, 'zombie films', /zombie/, ['zombie']], ['dino', '🦖', 2, 'dinosaur films', /dinosaur/, ['dinosaur']],
+  ['time', '⏳', 4, 'time travel films', /time travel/, ['time travel']], ['hero', '🦸', 8, 'superhero films', /superhero/, ['superhero']], ['fight', '🥋', 4, 'martial arts films', /martial arts/, ['martial arts']], ['footage', '📹', 2, 'found footage films', /found footage/, ['found footage']],
+  ['samurai', '⚔️', 2, 'samurai films', /samurai/, ['samurai']], ['spy', '🕵️', 4, 'spy films', /^spy$/, ['spy']], ['robot', '🤖', 4, 'robot films', /robot/, ['robot']], ['musical', '🎶', 5, 'musicals', /musical/, ['musical']],
+  ['book', '📚', 20, 'films based on a book', /based on (novel|book)/, ['based on novel or book']], ['comic', '💬', 8, 'films based on a comic or manga', /based on (comic|manga)/, ['based on comic', 'based on manga']], ['true', '📰', 10, 'films based on a true story', /based on true story/, ['based on true story']], ['game', '🎮', 3, 'films based on a video game', /based on video game/, ['based on video game']],
+  ['killer', '🔪', 5, 'serial killer films', /serial killer/, ['serial killer']], ['dystopia', '🏚️', 5, 'dystopian films', /dystopia/, ['dystopia']], ['ai', '🧠', 3, 'films about artificial intelligence', /artificial intelligence/, ['artificial intelligence (a.i.)', 'artificial intelligence']], ['monster', '🦑', 3, 'giant monster films', /kaiju|giant monster/, ['giant monster', 'kaiju']], ['slasher', '🩸', 4, 'slasher films', /slasher/, ['slasher']],
 ];
 
 const wordIn = (re) => (e) => re.test(title(e));
@@ -120,21 +129,19 @@ const BIG = [
   { id: 'genres', icon: '🎭', text: 'Films in 16 different genres', of: 'film', by: (e) => e.m?.genres, need: 16 },
   { id: 'director', icon: '🎥', text: '6 films by the same director', of: 'film', by: (e) => (e.m?.directors || []).map((x) => x.name), top: true, need: 6 },
   { id: 'actor', icon: '🌟', text: '8 films with the same actor', of: 'film', by: (e) => (e.m?.cast || []).map((x) => x.name), top: true, need: 8 },
-  { id: 'franchise', icon: '🔗', text: '6 films from one film series', of: 'film', by: (e) => e.m?.collection?.id, top: true, need: 6 },
   { id: 'series', icon: '🧩', text: 'Films from 15 different film series', of: 'film', by: (e) => e.m?.collection?.id, need: 15 },
   { id: 'directors', icon: '📣', text: 'Films by 60 different directors', of: 'film', by: (e) => (e.m?.directors || []).map((x) => x.name), need: 60 },
-  { id: 'pre2000', icon: '📼', text: '40 films from before 2000', of: 'film', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 2000, need: 40 },
+  { id: 'pre2000', icon: '📼', text: '40 films from before 2000', of: 'film', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 2000, need: 40, find: { q: years(1900, 1999) } },
   { id: 'run-film', icon: '🔥', text: 'A film every day for 10 days in a row', of: 'film', run: true, need: 10 },
   { id: 'run-any', icon: '📆', text: 'Watch something 30 days in a row', of: 'any', run: true, need: 30 },
   { id: 'weekends', icon: '🛋️', text: 'A film on 10 different weekends', of: 'film', by: (e) => weekendOf(e.w.date), need: 10 },
   { id: 'days', icon: '🗓️', text: 'Films on 75 different days', of: 'film', by: (e) => e.w.date, need: 75 },
   { id: 'doubles', icon: '✌️', text: 'Two films in one day, on 12 days', of: 'film', days: 2, need: 12 },
   { id: 'marathon', icon: '🏃', text: 'Four films in one day', of: 'film', days: 4, need: 1 },
-  { id: 'long', icon: '⏱️', text: '12 films over 2½ hours', of: 'film', test: (e) => runtime(e) > 150, need: 12 },
-  { id: 'verylong', icon: '🐘', text: '4 films over 3 hours', of: 'film', test: (e) => runtime(e) > 180, need: 4 },
-  { id: 'short', icon: '⚡', text: '15 films under 90 minutes', of: 'film', test: (e) => runtime(e) > 0 && runtime(e) < 90, need: 15 },
-  { id: 'new', icon: '🆕', text: '15 films released this year', of: 'film', test: (e, c) => String(yearOf(e.m)) === c.year, need: 15 },
-  { id: 'rewatch', icon: '🔁', text: 'Rewatch 10 films', of: 'film', test: (e) => e.rewatch, need: 10 },
+  { id: 'long', icon: '⏱️', text: '12 films over 2½ hours', of: 'film', test: (e) => runtime(e) > 150, need: 12, find: { q: { runtimeMin: 151 } } },
+  { id: 'verylong', icon: '🐘', text: '4 films over 3 hours', of: 'film', test: (e) => runtime(e) > 180, need: 4, find: { q: { runtimeMin: 181 } } },
+  { id: 'short', icon: '⚡', text: '15 films under 90 minutes', of: 'film', test: (e) => runtime(e) > 0 && runtime(e) < 90, need: 15, find: { q: { runtimeMax: 89 } } },
+  { id: 'new', icon: '🆕', text: '15 films released this year', of: 'film', test: (e, c) => String(yearOf(e.m)) === c.year, need: 15, find: { later: true } },
   { id: 'seasons', icon: '📺', text: 'Finish 30 seasons of shows', of: 'season', need: 30 },
   { id: 'oneshow', icon: '📚', text: 'Finish 5 seasons of the same show', of: 'season', by: (e) => e.w.movieId, top: true, need: 5 },
   { id: 'pilots', icon: '🌱', text: 'Start 15 new shows', of: 'show', test: (e) => Number(e.w.season) === 1 && db.parseRanges(e.w.eps).includes(1), need: 15 },
@@ -142,8 +149,8 @@ const BIG = [
   { id: 'showlangs', icon: '🗣️', text: 'Finish seasons in 5 languages', of: 'season', by: lang, need: 5 },
   { id: 'longseason', icon: '🧱', text: 'Finish 4 seasons with 20 or more episodes', of: 'season', test: (e) => e.episodes >= 20, need: 4 },
   { id: 'mini', icon: '🍬', text: 'Finish 8 seasons with 8 or fewer episodes', of: 'season', test: (e) => e.episodes <= 8, need: 8 },
-  { id: 'oldshow', icon: '📻', text: 'Finish 3 seasons of shows that began before 2000', of: 'season', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 2000, need: 3 },
-  { id: 'newshow', icon: '✨', text: 'Finish 5 seasons of shows that began this year', of: 'season', test: (e, c) => String(yearOf(e.m)) === c.year, need: 5 },
+  { id: 'oldshow', icon: '📻', text: 'Finish 3 seasons of shows that began before 2000', of: 'season', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 2000, need: 3, find: { kind: 'tv', q: years(1900, 1999) } },
+  { id: 'newshow', icon: '✨', text: 'Finish 5 seasons of shows that began this year', of: 'season', test: (e, c) => String(yearOf(e.m)) === c.year, need: 5, find: { kind: 'tv', later: true } },
 ];
 
 // Things to spot on screen. Rarer than on the monthly cards. for: 'any', or a
@@ -166,38 +173,40 @@ const seenBy = (st, key, day) => !!st && (!!st.library?.[key]?.seen || (st.watch
 const TOGETHER = [
   { id: 'films', icon: '🍿', text: '15 films with {buddy}', of: 'film', need: 15 },
   { id: 'seasons', icon: '📺', text: 'Finish 5 seasons with {buddy}', of: 'season', need: 5 },
-  { id: 'horror', icon: '😱', text: '4 horror films with {buddy}', of: 'film', test: has('Horror'), need: 4 },
-  { id: 'comedy', icon: '😂', text: '6 comedies with {buddy}', of: 'film', test: has('Comedy'), need: 6 },
-  { id: 'animation', icon: '🖍️', text: '4 animated films with {buddy}', of: 'film', test: has('Animation'), need: 4 },
-  { id: 'doc', icon: '🎞️', text: '2 documentaries with {buddy}', of: 'any', test: has('Documentary'), need: 2 },
-  { id: 'old', icon: '📼', text: '5 films from before 2000 with {buddy}', of: 'film', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 2000, need: 5 },
-  { id: 'classic', icon: '🎩', text: 'A film from before 1970 with {buddy}', of: 'film', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 1970 },
+  { id: 'horror', icon: '😱', text: '4 horror films with {buddy}', of: 'film', test: has('Horror'), need: 4, find: { q: { genre: 27 } } },
+  { id: 'comedy', icon: '😂', text: '6 comedies with {buddy}', of: 'film', test: has('Comedy'), need: 6, find: { q: { genre: 35 } } },
+  { id: 'animation', icon: '🖍️', text: '4 animated films with {buddy}', of: 'film', test: has('Animation'), need: 4, find: { q: { genre: 16 } } },
+  { id: 'doc', icon: '🎞️', text: '2 documentaries with {buddy}', of: 'any', test: has('Documentary'), need: 2, find: { q: { genre: 99 } } },
+  { id: 'old', icon: '📼', text: '5 films from before 2000 with {buddy}', of: 'film', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 2000, need: 5, find: { q: years(1900, 1999) } },
+  { id: 'classic', icon: '🎩', text: 'A film from before 1970 with {buddy}', of: 'film', test: (e) => yearOf(e.m) > 0 && yearOf(e.m) < 1970, find: { q: years(1900, 1969) } },
   { id: 'countries', icon: '🗺️', text: 'Films from 6 countries with {buddy}', of: 'film', by: country, need: 6 },
   { id: 'foreign', icon: '💬', text: '5 films not in English with {buddy}', of: 'film', test: (e) => lang(e) && lang(e) !== 'en', need: 5 },
-  { id: 'series', icon: '🔗', text: '3 films from one film series with {buddy}', of: 'film', by: (e) => e.m?.collection?.id, top: true, need: 3 },
   { id: 'double', icon: '✌️', text: 'Two films in one day with {buddy}', of: 'film', days: 2 },
   { id: 'evenings', icon: '🌆', text: 'Watch with {buddy} on 40 different days', of: 'any', by: (e) => e.w.date, need: 40 },
-  { id: 'long', icon: '⏱️', text: '2 films over 2½ hours with {buddy}', of: 'film', test: (e) => runtime(e) > 150, need: 2 },
-  { id: 'thriller', icon: '🔦', text: '5 thrillers with {buddy}', of: 'film', test: has('Thriller'), need: 5 },
-  { id: 'scifi', icon: '🚀', text: '4 sci-fi films with {buddy}', of: 'film', test: has('Science Fiction'), need: 4 },
-  { id: 'new', icon: '🎁', text: '8 films new to you both, together', of: 'film', test: (e, c) => !e.rewatch && !seenBy(c.other, e.w.movieId, e.w.date), need: 8 },
+  { id: 'long', icon: '⏱️', text: '2 films over 2½ hours with {buddy}', of: 'film', test: (e) => runtime(e) > 150, need: 2, find: { q: { runtimeMin: 151 } } },
+  { id: 'thriller', icon: '🔦', text: '5 thrillers with {buddy}', of: 'film', test: has('Thriller'), need: 5, find: { q: { genre: 53 } } },
+  { id: 'scifi', icon: '🚀', text: '4 sci-fi films with {buddy}', of: 'film', test: has('Science Fiction'), need: 4, find: { q: { genre: 878 } } },
+  { id: 'new', icon: '🎁', text: '8 films new to you both, together', of: 'film', test: (e, c) => !e.rewatch && !seenBy(c.other, e.w.movieId, e.w.date), need: 8, find: { q: {} } },
   { id: 'pilots', icon: '🌱', text: 'Start 4 new shows with {buddy}', of: 'show', test: (e) => Number(e.w.season) === 1 && db.parseRanges(e.w.eps).includes(1), need: 4 },
 ];
 
 export const POOL = [
-  ...Object.entries(COUNTRIES).map(([cc, name]) => ({ id: `y:c:${cc}`, group: 'country', icon: flag(cc), text: `A film from ${name}`, of: 'film', test: (e) => country(e).includes(cc) })),
-  ...DIRECTORS.map((n) => ({ id: `y:d:${norm(n)}`, group: 'director', icon: '🎥', text: `2 films directed by ${n}`, of: 'film', test: (e) => (e.m?.directors || []).some((d) => norm(d.name) === norm(n)), need: 2 })),
-  ...ERAS.map(([g, a, b, text]) => ({ id: `y:e:${norm(g)}${a}`, group: 'era', icon: '🎞️', text, of: 'film', test: all(has(g), between(a, b)) })),
-  ...Object.entries(GENRES).map(([g, [need, name]]) => ({ id: `y:g:${norm(g)}`, topic: `g:${g}`, group: 'count', icon: '🎭', text: `${need} ${name}`, of: 'film', test: has(g), need })),
-  ...Object.entries(DECADES).map(([d, need]) => ({ id: `y:dec:${d}`, topic: `dec:${d}`, group: 'count', icon: '🕰️', text: `${need} films from the ${d}s`, of: 'film', test: between(Number(d), Number(d) + 9), need })),
-  ...Object.entries(LANGS).map(([l, need]) => ({ id: `y:l:${l}`, topic: `lang:${l}`, group: 'count', icon: '💬', text: `${need} films in ${l === 'zh' ? 'Mandarin' : stats.languageName(l === 'cn' ? 'yue' : l)}`, of: 'film', test: (e) => lang(e) === l, need })),
-  ...THEMES.map(([id, icon, need, name, re]) => ({ id: `y:k:${id}`, group: 'theme', icon, text: `${need} ${name}`, of: 'film', test: (e) => (e.m?.kw || []).some((k) => re.test(k)), need })),
-  ...TITLES.map(([id, icon, text, test, need]) => ({ id: `y:t:${id}`, group: 'title', icon, text, of: 'film', test, need })),
+  ...Object.entries(COUNTRIES).map(([cc, name]) => ({ id: `y:c:${cc}`, group: 'country', icon: flag(cc), text: `A film from ${name}`, of: 'film', test: (e) => from(e).includes(cc), find: { q: { origin: cc } } })),
+  ...DIRECTORS.map((n) => ({ id: `y:d:${norm(n)}`, group: 'director', icon: '🎥', text: `2 films directed by ${n}`, of: 'film', test: (e) => (e.m?.directors || []).some((d) => norm(d.name) === norm(n)), need: 2, find: { director: n } })),
+  ...ERAS.map(([g, a, b, text]) => ({ id: `y:e:${norm(g)}${a}`, group: 'era', icon: '🎞️', text, of: 'film', test: all(has(g), between(a, b)), find: { q: { genre: idOf(MOVIE_GENRES, g), ...years(a, b) } } })),
+  ...Object.entries(GENRES).map(([g, [need, name]]) => ({ id: `y:g:${norm(g)}`, topic: `g:${g}`, group: 'count', icon: '🎭', text: `${need} ${name}`, of: 'film', test: has(g), need, find: { q: { genre: idOf(MOVIE_GENRES, g) } } })),
+  ...Object.entries(DECADES).map(([d, need]) => ({ id: `y:dec:${d}`, topic: `dec:${d}`, group: 'count', icon: '🕰️', text: `${need} films from the ${d}s`, of: 'film', test: between(Number(d), Number(d) + 9), need, find: { q: years(Number(d), Number(d) + 9) } })),
+  ...Object.entries(LANGS).map(([l, need]) => ({ id: `y:l:${l}`, topic: `lang:${l}`, group: 'count', icon: '💬', text: `${need} films in ${l === 'zh' ? 'Mandarin' : stats.languageName(l === 'cn' ? 'yue' : l)}`, of: 'film', test: (e) => lang(e) === l, need, find: { q: { lang: l } } })),
+  ...THEMES.map(([id, icon, need, name, re, keywords]) => ({ id: `y:k:${id}`, group: 'theme', icon, text: `${need} ${name}`, of: 'film', test: (e) => (e.m?.kw || []).some((k) => re.test(k)), need, find: { keywords } })),
+  ...TITLES.map(([id, icon, text, test, need]) => ({ id: `y:t:${id}`, group: 'title', icon, text, of: 'film', test, need, find: { scan: true } })),
   ...BIG.map((x) => ({ ...x, id: `y:b:${x.id}`, group: 'big' })),
   ...SPOTS.map(([id, icon, text, kind = 'any']) => ({ id: `y:s:${id}`, group: 'spot', icon, text, for: kind, hand: true })),
   ...TOGETHER.map((x) => ({ ...x, id: `y:w:${x.id}`, group: 'together', test: x.test ? all(buddy, x.test) : buddy })),
 ].map((x) => ({ need: 1, ...x, need: x.need || 1, kind: x.group === 'spot' ? 'spot' : x.group === 'together' ? 'together' : 'any' }));
-const BY_ID = new Map(POOL.map((x) => [x.id, x]));
+// Only used when so many squares aren't doable that a board would have gaps.
+// They can always be done, and the two boards get different numbers.
+const FILL = Array.from({ length: 140 }, (_, i) => ({ id: `y:f:${i}`, group: 'big', kind: 'any', icon: '🏁', text: `Finish ${6 + i * 3} titles (films or seasons)`, of: 'finish', need: 6 + i * 3 })).filter((x) => x.need !== 150);
+const BY_ID = new Map([...POOL, ...FILL].map((x) => [x.id, x]));
 
 export const GROUPS = { mine: 'From what you usually watch', together: 'Together', big: 'Milestones', count: 'Stacks of films', country: 'Around the world', director: 'Directors', era: 'Back in time', theme: 'Themes', title: 'Title hunt', spot: 'Spot it on screen' };
 // Squares of each kind on a board: 100 in all.
@@ -211,12 +220,12 @@ const split = (hid) => { const [, kind, ...rest] = hid.split(':'); return [kind,
 
 function habitRule(kind, v) {
   switch (kind) {
-    case 'tvlang': return { of: 'season', icon: '📺', test: (e) => lang(e) === v };
-    case 'tvg': return { of: 'season', icon: '📺', test: has(v) };
-    case 'lang': return { of: 'film', icon: '💬', test: (e) => lang(e) === v };
-    case 'g': return { of: 'film', icon: '🎭', test: has(v) };
-    case 'dec': return { of: 'film', icon: '🕰️', test: between(Number(v), Number(v) + 9) };
-    case 'person': return { of: 'film', icon: '🌟', test: (e) => people(e.m).some((x) => String(x?.id) === v) };
+    case 'tvlang': return { of: 'season', icon: '📺', test: (e) => lang(e) === v, find: { kind: 'tv', q: { lang: v } } };
+    case 'tvg': return { of: 'season', icon: '📺', test: has(v), find: { kind: 'tv', q: { genre: idOf(TV_GENRES, v) } } };
+    case 'lang': return { of: 'film', icon: '💬', test: (e) => lang(e) === v, find: { q: { lang: v } } };
+    case 'g': return { of: 'film', icon: '🎭', test: has(v), find: { q: { genre: idOf(MOVIE_GENRES, v) } } };
+    case 'dec': return { of: 'film', icon: '🕰️', test: between(Number(v), Number(v) + 9), find: { q: years(Number(v), Number(v) + 9) } };
+    case 'person': return { of: 'film', icon: '🌟', test: (e) => people(e.m).some((x) => String(x?.id) === v), find: { person: Number(v) } };
     case 'svc': return { of: 'finish', icon: '📡', test: (e) => norm(e.w.service) === norm(v) };
     default: return { of: 'film', icon: '⭐', test: () => false };
   }
@@ -224,7 +233,7 @@ function habitRule(kind, v) {
 const habitSquare = (id, text, need) => ({ id, text, need, group: 'mine', kind: 'mine', topic: id.slice(3), ...habitRule(...split(id)) });
 
 // Someone's habits (from bingo.js) as big squares, most watched first. A person
-// needs at least four known films in the log, so the square can be done.
+// needs at least three films in the log to count as a habit.
 function habitSquares(habits, state) {
   const known = new Map();
   for (const [key, m] of Object.entries(state?.movies || {})) if (!db.isTv(key)) for (const id of new Set(people(m).map((p) => p?.id))) known.set(String(id), (known.get(String(id)) || 0) + 1);
@@ -233,10 +242,10 @@ function habitSquares(habits, state) {
   for (const h of habits) {
     const [kind, v] = split(h.id);
     let need, text;
-    if (kind === 'person') { if ((known.get(v) || 0) < 4) continue; need = 3; text = `3 films with ${h.text.replace(/^Something with /, '')}`; }
+    if (kind === 'person') { if ((known.get(v) || 0) < 3) continue; need = 3; text = `3 films with ${h.text.replace(/^Something with /, '')}`; }
     else if (kind === 'svc') { need = 25; text = `Finish 25 titles on ${v}`; }
     else if (kind === 'tvlang') { need = 5; text = `Finish 5 seasons of ${stats.languageName(v)}-language shows`; }
-    else if (kind === 'tvg') { need = 6; text = `Finish 6 seasons of ${TV_NAME[v] || `${v.toLowerCase()} shows`}`; }
+    else if (kind === 'tvg') { if (!idOf(TV_GENRES, v)) continue; need = 6; text = `Finish 6 seasons of ${TV_NAME[v] || `${v.toLowerCase()} shows`}`; }
     else if (kind === 'lang') { need = Math.ceil((LANGS[v] || 4) * 1.5); text = `${need} films in ${v === 'cn' ? 'Cantonese' : v === 'zh' ? 'Mandarin' : stats.languageName(v)}`; }
     else if (kind === 'g') { const g = GENRES[v]; if (!g) continue; need = Math.ceil(g[0] * 1.4); text = `${need} ${g[1]}`; }
     else if (kind === 'dec') { need = Math.ceil((DECADES[v] || 20) * 1.4); text = `${need} films from the ${v}s`; }
@@ -250,9 +259,10 @@ function habitSquares(habits, state) {
 
 const topicOf = (id) => (id.startsWith('yp:') ? id.slice(3) : BY_ID.get(id)?.topic);
 
-// me and them: { state, seed, habits, kinds, saved }, them null when alone.
-// Both phones get the same answer whoever asks. tools: { seeded, shuffleWith }.
-export function build(period, me, them, { seeded, shuffleWith }) {
+const needsCheck = (x) => !!x.find && !x.find.later;
+
+// The half of the pool this person's board is drawn from, and both people's habits.
+function pools(period, me, them, { seeded, shuffleWith }) {
   const first = !them || me.seed <= them.seed;
   // Split the pool: every other square of each group, in an order both share.
   const deal = shuffleWith(seeded(`big:${period}:${them ? [me.seed, them.seed].sort().join('+') : me.seed}`));
@@ -264,6 +274,24 @@ export function build(period, me, them, { seeded, shuffleWith }) {
   }
   const mineAll = habitSquares(me.habits, me.state);
   const theirsAll = them ? habitSquares(them.habits, them.state) : [];
+  return { half, first, mineAll, theirsAll };
+}
+
+// The squares to check before making this person's board: their half of the
+// pool and their strongest habits (a few more than fit).
+export function candidates(period, me, them, tools) {
+  const { half, mineAll } = pools(period, me, them, tools);
+  const n = {};
+  const habits = mineAll.filter((x) => { const k = split(x.id)[0]; return (n[k] = (n[k] || 0) + 1) <= CAP[k] * 3; });
+  return [...habits, ...Object.entries(half).filter(([g]) => g !== 'together' || them).flatMap(([, xs]) => xs)].filter(needsCheck);
+}
+
+// me and them: { state, seed, habits, kinds, saved }, them null when alone.
+// Both phones get the same answer whoever asks. tools: { seeded, shuffleWith }.
+// ok: ids of squares found doable (see candidates), or null when unchecked.
+export function build(period, me, them, { seeded, shuffleWith }, ok = null) {
+  const can = (x) => !ok || !needsCheck(x) || ok.has(x.id);
+  const { half, first, mineAll, theirsAll } = pools(period, me, them, { seeded, shuffleWith });
   const share = (list) => new Map(list.map((x) => [x.topic, x.share]));
   const pickHabits = (list, other, wins, taken) => {
     const o = share(other), n = {};
@@ -277,27 +305,30 @@ export function build(period, me, them, { seeded, shuffleWith }) {
   };
   const savedIds = new Set((them?.saved?.squares || []).map((q) => q.id));
   const taken = new Set([...savedIds].map(topicOf).filter(Boolean));
-  const mine = pickHabits(mineAll, savedIds.size ? [] : theirsAll, first, taken);
+  const mine = pickHabits(mineAll.filter(can), savedIds.size ? [] : theirsAll, first, taken);
   if (them && !savedIds.size) for (const x of pickHabits(theirsAll, mineAll, !first, new Set())) taken.add(x.topic);
   for (const x of mine) taken.add(x.topic);
 
   const shuffle = shuffleWith(seeded(`big:${period}:${me.seed}`));
-  const picks = [...mine], spare = [];
+  const picks = [...mine], spare = [], spots = [];
   for (const g of Object.keys(QUOTA)) {
     if (g === 'mine' || (g === 'together' && !them)) continue;
-    const ok = shuffle(half[g].filter((x) => !savedIds.has(x.id) && !(x.topic && taken.has(x.topic)) && (!x.for || x.for === 'any' || me.kinds.has(x.for))));
+    const list0 = shuffle(half[g].filter((x) => can(x) && !savedIds.has(x.id) && !(x.topic && taken.has(x.topic)) && (!x.for || x.for === 'any' || me.kinds.has(x.for))));
     // Up to four spot squares from what this person watches a lot, the rest for anything.
-    const special = ok.filter((x) => x.for && x.for !== 'any').slice(0, 4);
-    const list = g === 'spot' ? [...special, ...ok.filter((x) => x.for === 'any')] : ok;
+    const special = list0.filter((x) => x.for && x.for !== 'any').slice(0, 4);
+    const list = g === 'spot' ? [...special, ...list0.filter((x) => !special.includes(x))] : list0;
     picks.push(...list.slice(0, QUOTA[g]));
-    if (g !== 'together') spare.push(...list.slice(QUOTA[g]).filter((x) => !x.hand));
+    if (g !== 'together') (g === 'spot' ? spots : spare).push(...list.slice(QUOTA[g]));
   }
-  // Short of habits (a new log) or alone: fill up from the rest.
-  picks.push(...shuffle(spare).slice(0, SIZE * SIZE - picks.length));
+  // Short of habits (a new log), alone, or many squares not doable: fill up from the rest.
+  picks.push(...[...shuffle(spare), ...shuffle(spots)].slice(0, SIZE * SIZE - picks.length));
+  picks.push(...FILL.filter((x) => (Number(x.id.slice(4)) % 2 === 0) === first).slice(0, SIZE * SIZE - picks.length));
   return { size: SIZE, big: true, squares: shuffle(picks) };
 }
 
-export const pack = (crd) => ({ size: crd.size, squares: crd.squares.map((x) => ({ id: x.id, text: x.text, need: x.need })) });
+// checked: made from squares found doable. A board without it (from the first
+// version of the app that had this board) is made again.
+export const pack = (crd) => ({ size: crd.size, checked: true, squares: crd.squares.map((x) => ({ id: x.id, text: x.text, need: x.need })) });
 export const unpack = (saved) => ({
   size: saved.size, big: true,
   squares: saved.squares.map((q) => (q.id.startsWith('yp:') ? habitSquare(q.id, q.text, q.need || 1) : BY_ID.get(q.id) || { id: q.id, text: q.text, need: 1, group: 'big', kind: 'any', icon: '⭐', of: 'film', test: () => false })),

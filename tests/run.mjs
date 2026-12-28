@@ -48,6 +48,27 @@ async function test(name, fn) {
 }
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
+// TMDB for the big bingo board: enough of everything, except where a test says so.
+function bingoTmdb(asked) {
+  const words = ['Quiz', 'X', 'Zoo 7', 'Jaws of Love', 'King Red?', 'Up!', 'Vampire Dog', 'Yes: The Day After Monday', 'The Dark Night of a Paris House', 'Dead Mother in the Winter Forest', 'Blood Moon', 'Ox'];
+  const film = (id, y, title = `${words[id % words.length]}`) => ({ id, title, original_title: title, release_date: `${y}-03-01`, poster_path: `/r${id}.jpg`, original_language: 'en', genre_ids: [18], vote_count: 100, popularity: 1 });
+  return (route) => {
+    const u = new URL(route.request().url()), p = u.pathname.replace(/^\/3/, ''), q = (k) => u.searchParams.get(k);
+    if (p === '/search/person') return route.fulfill({ json: { results: [{ id: q('query') === 'Christopher Nolan' ? 50 : 51, name: q('query'), popularity: 1 }] } });
+    if (p === '/search/keyword') return route.fulfill({ json: { results: [{ id: 9, name: q('query') }], total_pages: 1 } });
+    const credits = (id) => Array.from({ length: id === '50' ? 10 : 6 }, (_, i) => film((id === '50' ? 500000 : 510000) + i, 2000 + i));
+    if (/^\/person\/\d+$/.test(p)) { const id = p.split('/')[2]; return route.fulfill({ json: { id: Number(id), name: 'P', movie_credits: { cast: [], crew: credits(id).map((m) => ({ ...m, job: 'Director' })) }, tv_credits: { cast: [], crew: [] } } }); }
+    if (/^\/movie\/\d+\/watch/.test(p)) return route.fulfill({ json: { results: { NO: { flatrate: [{ provider_id: 8, provider_name: 'Netflix' }] } } } });
+    if (!p.startsWith('/discover/')) return route.fallback();
+    asked.push(u);
+    if (q('with_origin_country') === 'IR') return route.fulfill({ json: { results: [], total_pages: 1 } });
+    if (q('with_crew')) return route.fulfill({ json: { results: [...credits(q('with_crew')), film(599999, 2001)], total_pages: 1 } });
+    const page = Number(q('page') || 1), tv = p.endsWith('/tv');
+    const results = Array.from({ length: 20 }, (_, i) => film(600000 + page * 20 + i, 1985)).map((m) => (tv ? { ...m, name: m.title, first_air_date: m.release_date } : m));
+    return route.fulfill({ json: { results, total_pages: 6, page } });
+  };
+}
+
 // A fresh app with its own storage, pretend services, and (optionally) a log in the cloud.
 async function open({ log = sampleLog(), cloud = true, partner = false, hash = '#/', now = null } = {}) {
   const gh = new FakeGitHub();
@@ -576,10 +597,22 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
   log.couple = { bingo: { 'card:2026': { size: 5, squares: Array.from({ length: 25 }, (_, i) => (i === 12 ? { id: 'free', text: 'Free square' } : { id: 'horror', text: 'A horror film' })), updatedAt: new Date().toISOString() } } };
   const a = await open({ partner: true, log, now: new Date(2027, 0, 1, 0, 5) });
   await a.page.waitForTimeout(500);
+  // First without a connection: no board is made from guesses.
+  await a.page.route('https://api.themoviedb.org/**', (r) => r.abort());
   await go(a.page, '#/bingo?p=2027');
+  await a.page.waitForSelector('#makeAgain');
+  await a.page.unroute('https://api.themoviedb.org/**');
+  // Then for real. Nothing from Iran can be watched here, every Nolan film but one is
+  // seen. Everything else has plenty.
+  const asked = [];
+  await a.page.route('https://api.themoviedb.org/**', bingoTmdb(asked));
+  await a.page.evaluate(async () => { const db = await import('/js/db.js'); for (let i = 0; i < 9; i++) db.setSeen(String(500000 + i), true); });
+  await a.page.click('#makeAgain');
+  await a.page.waitForSelector('.bingo-10', { timeout: 30000 });
+  assert(asked.length > 50 && asked.every((u) => u.searchParams.get('watch_region') === 'NO' && /flatrate.*rent/.test(u.searchParams.get('with_watch_monetization_types'))), 'only looks for what can be watched in Norway');
   assert(await a.page.locator('.bingo-10 .bsq').count() === 100, '100 squares on 1 January');
   let t = await text(a.page);
-  assert(/1 January to 31 December 2027/.test(t) && /of 100/.test(t) && /Anne: \d+ of 100/.test(t) && /Last year/.test(t), t.slice(0, 700));
+  assert(/1 January to 31 December 2027/.test(t) && /of 100/.test(t) && /Anne hasn't opened this year's board yet/.test(t) && /Last year/.test(t), t.slice(0, 700));
   await a.page.click('[data-p="2026"]');
   assert(await a.page.locator('.bingo-5 .bsq').count() === 25, 'last year\'s card is still there');
   await a.page.click('[data-p="2027"]');
@@ -587,6 +620,7 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
   const r = await a.page.evaluate(async () => {
     const b = await import('/js/bingo.js'), y = await import('/js/bingo-year.js'), db = await import('/js/db.js'), p = await import('/js/partner.js');
     const me = db.getState(), her = p.log();
+    const F = await import('/js/bingo-find.js');
     const mine = b.cardFor('2027', me, true, her), hers = b.cardFor('2027', her, true, me);
     // The same two boards when neither is saved, whoever works them out.
     const bare = (st) => ({ ...st, couple: {} });
@@ -603,22 +637,36 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
     add('tv:7', '2027-03-01', show, { kind: 'tv', season: 1, eps: '7' });
     add('tv:7', '2027-03-02', show, { kind: 'tv', season: 1, eps: '8', with: ['Anne'] });
     const { got, prog } = b.tally('2027', { buddy: 'Anne' }, fake, { size: 10, big: true, squares: y.POOL });
+    const sq = (id) => y.POOL.find((q) => q.id === id), seen = F.seenIn(me);
+    const okay = await F.doable(['y:c:IR', 'y:c:FR', 'y:d:christophernolan', 'y:d:davidlynch', 'y:g:horror', 'y:t:q', 'y:k:heist'].map(sq), () => seen);
+    const ideas = await F.titlesFor(sq('y:d:davidlynch'), seen);
     return {
+      okay: [...okay].sort().join(), ideas: ideas.length, unknown: mine.squares.filter((q) => ['y:c:IR', 'y:d:christophernolan'].includes(q.id)).length,
+      worst: b.card('2027', { self: bare(me), duo: true, other: bare(her), ok: new Set() }).squares.length, rewatch0: [...y.POOL, ...b.card('2027-01', { self: me, duo: true }).squares].filter((q) => /rewatch/i.test(q.text)).length, need: mine.squares.every((q) => q.need >= 1),
       same: shared(mine, hers), sameBare: shared(m2, h2), n: [mine, hers, m2, h2].map((c) => new Set(c.squares.map((q) => q.id)).size), kinds: [kinds(m2), kinds(h2)],
       late: b.cardFor('2027', { ...me, couple: { bingo: { 'card:2027': { size: 5, squares: [{ id: 'horror', text: 'x' }] } } } }, true, her).squares.length,
       saved: !!me.couple.bingo['card:2027'], alone: b.cardFor('2027', bare(me), false).squares.length, ids: new Set(y.POOL.map((q) => q.id)).size === y.POOL.length,
       ratings: y.POOL.filter((q) => /\brat(e|ed|ing)\b|\/10|cinema|watchlist/i.test(q.text)).map((q) => q.text),
       horror: got['y:g:horror']?.w.date, films: prog['y:b:films'].n, run: got['y:b:run-film']?.w.date, seasons: prog['y:b:seasons'].n, mini: prog['y:b:mini'].n, long: prog['y:b:longseason'].n, withHer: prog['y:w:seasons'].n,
-      before: !!got['y:t:q'], undated: !!got['y:c:FR'], rewatch: prog['y:b:rewatch'].n, pilots: prog['y:b:pilots'].n,
+      before: !!got['y:t:q'], undated: !!got['y:c:FR'], pilots: prog['y:b:pilots'].n,
     };
   });
   assert(!r.same.length && !r.sameBare.length, `squares on both boards: ${r.same} ${r.sameBare}`);
   assert(r.n.every((n) => n === 100) && r.alone === 100 && r.late === 100 && r.ids && r.saved, JSON.stringify(r));
   assert(['together', 'spot', 'country', 'director', 'big'].every((g) => r.kinds[0][g] >= 7 && r.kinds[1][g] >= 7), JSON.stringify(r.kinds));
   assert(!r.ratings.length, `against the house rules: ${r.ratings}`);
-  assert(r.horror === '2027-01-15' && r.films === 16 && r.run === '2027-01-10' && r.rewatch === 1, JSON.stringify(r));
+  assert(r.horror === '2027-01-15' && r.films === 16 && r.run === '2027-01-10', JSON.stringify(r));
   assert(r.seasons === 1 && r.mini === 1 && r.long === 0 && r.withHer === 1 && r.pilots === 0, JSON.stringify(r));
+  assert(r.okay === 'y:c:FR,y:d:davidlynch,y:g:horror,y:k:heist,y:t:q' && r.ideas === 6 && !r.unknown && !r.rewatch0 && r.worst === 100, `doable squares: ${JSON.stringify([r.okay, r.ideas, r.unknown, r.rewatch0])}`);
   assert(!r.before && !r.undated, 'only entries dated in 2027 count');
+  // A tap on a country suggests films, with where to watch them; a title hunt only on request.
+  await a.page.locator('.bsq[data-sq^="y:c:"]').first().click();
+  await a.page.waitForSelector('.ideas li');
+  assert(/You haven't seen/.test(await text(a.page)) && /Netflix/.test(await a.page.locator('.ideas').innerText()), 'suggestions with a service');
+  await a.page.locator('.bsq[data-sq^="y:t:"]:not(.on)').first().click();
+  assert(await a.page.locator('.ideas').count() === 0, 'no spoilers for a title hunt');
+  await a.page.click('#hint');
+  await a.page.waitForSelector('.ideas li');
   const score = async () => Number((await text(a.page)).match(/(\d+) of 100/)[1]);
   const before = await score();
   const spot = a.page.locator('.brow', { hasText: /./ }).and(a.page.locator('[data-row^="y:s:"]')).first();
