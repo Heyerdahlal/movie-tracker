@@ -499,7 +499,7 @@ await test('bingo: a personal card each, together squares, and a race to fill it
     const seenAlready = T['t:first'].test(e, { buddy: 'Anne', other: { library: { 9: { seen: true } } } });
     const crd = { squares: [{ id: 'a' }, { id: 'b' }, { id: 'free', free: true }] };
     return {
-      stable: ids(mine) === ids(again), differ: ids(mine) !== ids(hers), n: mine.squares.length, year: b.card('2030', { self: db.getState(), duo: true }).squares.length,
+      stable: ids(mine) === ids(again), differ: ids(mine) !== ids(hers), n: mine.squares.length, year: b.card('2026', { self: db.getState(), duo: true }).squares.length,
       together: mine.squares.filter((x) => x.kind === 'together').length, solo: b.card(ym, { self: db.getState(), duo: false }).squares.filter((x) => x.kind === 'together').length,
       kdrama: hc.some((x) => x.kind === 'mine' && x.text === 'A K-drama episode'), reality: sc.some((x) => x.kind === 'mine' && x.text === 'Some reality TV'), herKdrama: sc.some((x) => x.kind === 'mine' && /K-drama/.test(x.text)),
       tog, seenAlready, epTogether, outings, scoreSquares: [...b.SQUARES, ...b.TOGETHER].filter((x) => /rate something|same score|\/10 or lower/i.test(x.text)).map((x) => x.text),
@@ -531,7 +531,7 @@ await test('bingo: a personal card each, together squares, and a race to fill it
     const spots = (st, p) => b.card(p, { self: st, duo: true }).squares.filter((x) => x.kind === 'spot');
     const hs = spots(him, '2030-01'), rs = spots(her, '2030-01');
     const places = [...b.SQUARES, ...b.TOGETHER].filter((x) => /cinema|friend's place/i.test(x.text)).length;
-    return { n: hs.length, year: spots(him, '2030').length, k: hs.filter((x) => x.id.startsWith('k:')).length, r: rs.filter((x) => x.id.startsWith('r:')).length, herK: rs.some((x) => x.id.startsWith('k:')), places };
+    return { n: hs.length, year: spots(him, '2026').length, k: hs.filter((x) => x.id.startsWith('k:')).length, r: rs.filter((x) => x.id.startsWith('r:')).length, herK: rs.some((x) => x.id.startsWith('k:')), places };
   });
   assert(sp.n === 4 && sp.year === 6 && sp.k === 2 && sp.r === 2 && !sp.herK && sp.places === 0, JSON.stringify(sp));
   // The card is saved the first time it's shown, so refreshed title details can't reshuffle it.
@@ -556,6 +556,79 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   await a.page.waitForTimeout(300);
   assert(Number((await text(a.page)).match(/(\d+) of 16/)[1]) === before, 'undo removes the hand tick');
   noErrors(a.errors, 'bingo');
+  await a.close();
+});
+
+await test('bingo: the big yearly board from 2027 follows the calendar year and shares nothing', async () => {
+  // New Year's Eve: still the 2026 card, and 2027 can't be opened yet.
+  const eve = await open({ partner: true, now: new Date(2026, 11, 31, 23, 50) });
+  await eve.page.waitForTimeout(500);
+  await go(eve.page, '#/bingo?p=2026');
+  assert(await eve.page.locator('.bingo-5 .bsq').count() === 25, 'the 2026 card stays 5 x 5');
+  await go(eve.page, '#/bingo?p=2027');
+  assert(await eve.page.locator('.bingo-10').count() === 0, 'the 2027 board must not open before 1 January');
+  assert(await eve.page.evaluate(async () => !(await import('/js/db.js')).getCouple('bingo')['card:2027']), 'nothing saved early');
+  noErrors(eve.errors, 'new year eve');
+  await eve.close();
+
+  // Just after midnight: the new board, with the old one under "Last year".
+  const log = sampleLog();
+  log.couple = { bingo: { 'card:2026': { size: 5, squares: Array.from({ length: 25 }, (_, i) => (i === 12 ? { id: 'free', text: 'Free square' } : { id: 'horror', text: 'A horror film' })), updatedAt: new Date().toISOString() } } };
+  const a = await open({ partner: true, log, now: new Date(2027, 0, 1, 0, 5) });
+  await a.page.waitForTimeout(500);
+  await go(a.page, '#/bingo?p=2027');
+  assert(await a.page.locator('.bingo-10 .bsq').count() === 100, '100 squares on 1 January');
+  let t = await text(a.page);
+  assert(/1 January to 31 December 2027/.test(t) && /of 100/.test(t) && /Anne: \d+ of 100/.test(t) && /Last year/.test(t), t.slice(0, 700));
+  await a.page.click('[data-p="2026"]');
+  assert(await a.page.locator('.bingo-5 .bsq').count() === 25, 'last year\'s card is still there');
+  await a.page.click('[data-p="2027"]');
+  // Counting, hand ticks and the split between the two boards.
+  const r = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js'), y = await import('/js/bingo-year.js'), db = await import('/js/db.js'), p = await import('/js/partner.js');
+    const me = db.getState(), her = p.log();
+    const mine = b.cardFor('2027', me, true, her), hers = b.cardFor('2027', her, true, me);
+    // The same two boards when neither is saved, whoever works them out.
+    const bare = (st) => ({ ...st, couple: {} });
+    const m2 = b.cardFor('2027', bare(me), true, bare(her)), h2 = b.cardFor('2027', bare(her), true, bare(me));
+    const shared = (x, z) => x.squares.filter((q) => z.squares.some((o) => o.id === q.id || o.text === q.text)).map((q) => q.text);
+    const kinds = (c) => Object.fromEntries(Object.keys(y.GROUPS).map((g) => [g, c.squares.filter((q) => q.group === g).length]));
+    const fake = { movies: {}, library: { 'tv:7': { eps: { 1: { r: '1-6' } } }, 5: { seen: true } }, watches: [], couple: {} };
+    const add = (id, date, m, extra = {}) => { fake.movies[id] = { id, genres: [], originalLanguage: 'en', ...m }; fake.watches.push({ id: `x${fake.watches.length}`, movieId: id, date, createdAt: date, ...extra }); };
+    for (let i = 1; i <= 16; i++) add(`h${i}`, `2027-01-${String(i).padStart(2, '0')}`, { title: `H ${i}`, genres: ['Horror'], year: '1985' });
+    add('h1', '2027-02-01', { title: 'H 1', genres: ['Horror'], year: '1985' });
+    add('old', '2026-12-31', { title: 'Q', origin: ['IS'] });
+    add('undated', null, { title: 'X', origin: ['FR'] });
+    const show = { kind: 'tv', title: 'S', year: '1990', seasons: [{ n: 1, episodes: 8 }] };
+    add('tv:7', '2027-03-01', show, { kind: 'tv', season: 1, eps: '7' });
+    add('tv:7', '2027-03-02', show, { kind: 'tv', season: 1, eps: '8', with: ['Anne'] });
+    const { got, prog } = b.tally('2027', { buddy: 'Anne' }, fake, { size: 10, big: true, squares: y.POOL });
+    return {
+      same: shared(mine, hers), sameBare: shared(m2, h2), n: [mine, hers, m2, h2].map((c) => new Set(c.squares.map((q) => q.id)).size), kinds: [kinds(m2), kinds(h2)],
+      late: b.cardFor('2027', { ...me, couple: { bingo: { 'card:2027': { size: 5, squares: [{ id: 'horror', text: 'x' }] } } } }, true, her).squares.length,
+      saved: !!me.couple.bingo['card:2027'], alone: b.cardFor('2027', bare(me), false).squares.length, ids: new Set(y.POOL.map((q) => q.id)).size === y.POOL.length,
+      ratings: y.POOL.filter((q) => /\brat(e|ed|ing)\b|\/10|cinema|watchlist/i.test(q.text)).map((q) => q.text),
+      horror: got['y:g:horror']?.w.date, films: prog['y:b:films'].n, run: got['y:b:run-film']?.w.date, seasons: prog['y:b:seasons'].n, mini: prog['y:b:mini'].n, long: prog['y:b:longseason'].n, withHer: prog['y:w:seasons'].n,
+      before: !!got['y:t:q'], undated: !!got['y:c:FR'], rewatch: prog['y:b:rewatch'].n, pilots: prog['y:b:pilots'].n,
+    };
+  });
+  assert(!r.same.length && !r.sameBare.length, `squares on both boards: ${r.same} ${r.sameBare}`);
+  assert(r.n.every((n) => n === 100) && r.alone === 100 && r.late === 100 && r.ids && r.saved, JSON.stringify(r));
+  assert(['together', 'spot', 'country', 'director', 'big'].every((g) => r.kinds[0][g] >= 7 && r.kinds[1][g] >= 7), JSON.stringify(r.kinds));
+  assert(!r.ratings.length, `against the house rules: ${r.ratings}`);
+  assert(r.horror === '2027-01-15' && r.films === 16 && r.run === '2027-01-10' && r.rewatch === 1, JSON.stringify(r));
+  assert(r.seasons === 1 && r.mini === 1 && r.long === 0 && r.withHer === 1 && r.pilots === 0, JSON.stringify(r));
+  assert(!r.before && !r.undated, 'only entries dated in 2027 count');
+  const score = async () => Number((await text(a.page)).match(/(\d+) of 100/)[1]);
+  const before = await score();
+  const spot = a.page.locator('.brow', { hasText: /./ }).and(a.page.locator('[data-row^="y:s:"]')).first();
+  await spot.click();
+  await a.page.click('#spot');
+  await a.page.waitForTimeout(300);
+  assert(await score() === before + 1, 'a spotted square counts');
+  await a.page.click('[data-show="done"]');
+  assert(await a.page.locator('.brow.on').count() === before + 1, 'and shows under Done');
+  noErrors(a.errors, 'big bingo');
   await a.close();
 });
 
