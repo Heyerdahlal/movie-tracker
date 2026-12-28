@@ -17,7 +17,8 @@ import * as tmdb from './tmdb.js';
 import { norm as svcNorm, myServices } from './streams.js';
 
 const PAGES = 10;       // 200 titles for one square is plenty
-const SCAN_PAGES = 60;  // the 1,200 best known films to be had in the region
+const SCAN_PAGES = 60;  // title squares: the 1,200 best known films to be had in the region,
+const SCAN_BLOCKS = 5;  // then the next 1,200 and so on, up to 6,000, while too few fit
 const DAY = 864e5;
 
 // How many unseen titles must be there: some to spare, since titles come and go.
@@ -51,11 +52,26 @@ function once(key, fn) {
 
 const page = (kind, q, n) => once(`${kind}|${JSON.stringify(q)}|${n}`, () => tmdb.discover(kind, { available: true, ...(kind === 'movie' ? { runtimeMin: 45 } : {}), ...q }, n));
 
-async function scanAll() {
-  const first = await page('movie', {}, 1);
+// Films for the title squares, best known first, a block of pages at a time.
+// TMDB can't search on "starts with Y", so the titles have to be read. Someone
+// who has seen most of the famous ones needs more than the first block.
+const block = (n) => once(`scan|${n}`, async () => {
+  const first = await page('movie', {}, n * SCAN_PAGES + 1);
   const pages = [first];
-  await each(Array.from({ length: Math.min(SCAN_PAGES, first.totalPages) - 1 }, (_, i) => i + 2), async (n) => { pages[n - 1] = await page('movie', {}, n); });
-  return pages.flatMap((r) => r?.results || []);
+  await each(Array.from({ length: Math.max(0, Math.min(SCAN_PAGES, first.totalPages - n * SCAN_PAGES) - 1) }, (_, i) => i + 1), async (k) => { pages[k] = await page('movie', {}, n * SCAN_PAGES + 1 + k); });
+  return { results: pages.flatMap((r) => r?.results || []), last: first.totalPages <= (n + 1) * SCAN_PAGES };
+});
+
+async function scan(sq, fresh, enough) {
+  const out = new Map();
+  // Suggestions can stop at a handful; a check needs as many as it asks for.
+  const stop = Math.min(enough, Math.max(8, roomFor(sq.need)));
+  for (let n = 0; n < SCAN_BLOCKS; n++) {
+    const b = await block(n);
+    for (const it of b.results) if (fresh(it) && sq.test({ w: { movieId: keyOf(it) }, m: it }, {})) out.set(it.id, it);
+    if (out.size >= stop || b.last) break;
+  }
+  return [...out.values()].slice(0, enough);
 }
 
 const keywordId = (name) => once(`kw|${name}`, () => tmdb.keywordId(name));
@@ -67,7 +83,7 @@ export async function titlesFor(sq, seen, enough = 24) {
   if (!f) return [];
   const kind = f.kind || 'movie';
   const fresh = (it) => !seen.has(keyOf(it));
-  if (f.scan) return (await once('scan', scanAll)).filter((it) => fresh(it) && sq.test({ w: { movieId: keyOf(it) }, m: it }, {})).slice(0, enough);
+  if (f.scan) return scan(sq, fresh, enough);
   const q = { ...f.q };
   let keep = null;
   if (f.keywords) {

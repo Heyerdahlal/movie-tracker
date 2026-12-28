@@ -1377,6 +1377,32 @@ await test('library films: search, filters, and a quiet "Not rated" with rating 
   await a.close();
 });
 
+await test('bingo: title squares look past the best known films, only when needed', async () => {
+  const a = await open();
+  let asked = [];
+  // 200 pages. Three films with Y are far down, on page 130, and one, already seen, is on page 1.
+  await a.page.route('https://api.themoviedb.org/**', (route) => {
+    const u = new URL(route.request().url());
+    if (!u.pathname.endsWith('/discover/movie')) return route.fallback();
+    const n = Number(u.searchParams.get('page') || 1);
+    asked.push(n);
+    const film = (i, title) => ({ id: 700000 + n * 20 + i, title, original_title: title, release_date: '1999-01-01', genre_ids: [18], vote_count: 9, popularity: 1 });
+    return route.fulfill({ json: { page: n, total_pages: 200, results: n === 130 ? [film(0, 'Yentl'), film(1, 'Yi Yi'), film(2, 'Yojimbo')] : n === 1 ? [film(0, 'Yesterday'), ...Array.from({ length: 5 }, (_, i) => film(i + 1, `Jaws ${i}`))] : [film(0, 'Alien')] } });
+  });
+  const look = (id) => a.page.evaluate(async (sid) => {
+    const F = await import('/js/bingo-find.js'), y = await import('/js/bingo-year.js');
+    const sq = y.POOL.find((q) => q.id === sid);
+    return { ok: (await F.doable([sq], () => new Set(['700020']))).size, titles: (await F.titlesFor(sq, new Set(['700020']))).map((x) => x.title) };
+  }, id);
+  assert((await look('y:t:j')).ok === 1, 'J is found at once');
+  assert(Math.max(...asked) <= 200, 'no pages past the end');
+  const r = await look('y:t:y');
+  assert(r.ok === 1 && r.titles.join() === 'Yentl,Yi Yi,Yojimbo', JSON.stringify(r));
+  assert(new Set(asked).size === asked.length && asked.length === 200, `each page is asked for once: ${asked.length}`);
+  noErrors(a.errors, 'title squares');
+  await a.close();
+});
+
 await test('one switch takes rewatch suggestions off Home', async () => {
   const log = sampleLog();
   log.watches.find((w) => w.id === 'w4').rating = 4.5; log.library['3'].rating = 4.5;
@@ -1400,7 +1426,7 @@ await test('bingo: next year\'s boards can be tested in December without saving 
   await a.page.click('#testBoard');
   await a.page.waitForSelector('.test-report', { timeout: 40000 });
   const t = await a.page.innerText('.test-report');
-  assert(/Your board: \d+ of 100/.test(t) && /Anne's board: \d+ of 100/.test(t) && /A film from Iran: found 0, wanted 3/.test(t), t);
+  assert(/Your 2027 board: ready\. All 100/.test(t) && /Anne's 2027 board: ready\. All 100/.test(t) && /A film from Iran \(none found, the board wants at least 3/.test(t) && /in Norway/.test(t), t);
   const r = await a.page.evaluate(async () => {
     const b = await import('/js/bingo.js'), db = await import('/js/db.js'), p = await import('/js/partner.js');
     const res = await b.testBoards('2027', p.log());
