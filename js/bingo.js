@@ -20,6 +20,7 @@
 import * as db from './db.js';
 import * as big from './bingo-year.js';
 import * as find from './bingo-find.js';
+import { regionName } from './browse.js';
 import * as tmdb from './tmdb.js';
 import * as partner from './partner.js';
 import * as stats from './stats.js';
@@ -327,12 +328,17 @@ export async function testBoards(period, other = null, onStep = () => {}) {
 }
 
 function testReport(period, res, pn) {
-  const name = (r) => (r.who === 'me' ? 'Your board' : `${pn}'s board`);
-  const lines = [`Bingo ${period} test`];
+  const all = big.SIZE * big.SIZE;
+  const lines = [];
   for (const r of res) {
-    lines.push('', `${name(r)}: ${r.squares - r.plain} of ${big.SIZE * big.SIZE} squares filled properly${r.plain ? `, ${r.plain} with a plain "finish titles" square instead` : ''}. ${r.few.length} of ${r.checked} checked squares had too few films and stay off the board.`);
-    for (const x of r.few) lines.push(`- ${x.text.replace('{buddy}', 'your partner')}: found ${x.found}, wanted ${x.room}`);
-    if (r.missed.length) lines.push(`Could not look up: ${r.missed.join('; ')}`);
+    const mine = r.who === 'me';
+    if (lines.length) lines.push('');
+    lines.push(`${mine ? 'Your' : `${pn}'s`} ${period} board: ${r.plain ? `${all - r.plain} of ${all} squares are ready. The other ${r.plain} would be plain "finish titles" squares.` : `ready. All ${all} squares can be done.`}`);
+    if (r.few.length) {
+      lines.push(`Left out, because ${mine ? 'you have' : `${pn} has`} too few unseen films to choose from in ${regionName(tmdb.getRegion())} right now:`);
+      for (const x of r.few) lines.push(`- ${x.text.replace('{buddy}', mine ? pn : 'you')} (${x.found ? `only ${x.found}` : 'none'} found, the board wants at least ${x.room} to pick from)`);
+    }
+    if (r.missed.length) lines.push(`Could not be looked up this time: ${r.missed.join('; ')}`);
   }
   return lines.join('\n');
 }
@@ -619,7 +625,7 @@ export function bingoView(view, _, params) {
       ${test.busy ? `<p class="muted small" id="testStep" role="status">${esc(test.step)}</p>` : ''}${test.failed ? `<p class="small">${esc(test.failed)}</p>` : ''}
       ${test.text ? `<pre class="test-report">${esc(test.text)}</pre>` : ''}
       <div class="row"><button type="button" class="btn" id="testBoard" ${test.busy || wait ? 'disabled' : ''}>${test.text ? 'Test again' : 'Test my board'}</button>${test.text ? '<button type="button" class="btn" id="copyTest">Copy result</button>' : ''}</div>
-      ${test.text ? '<p class="muted small">Copy the result and paste it to Claude if something looks off.</p>' : ''}`;
+      ${test.text ? '<p class="muted small">Squares that were left out are replaced by others, so there is nothing you need to do.</p>' : ''}`;
     el.querySelector('#testBoard').onclick = async () => {
       Object.assign(test, { busy: true, step: 'Starting…', text: '', failed: '' });
       paintTest();
