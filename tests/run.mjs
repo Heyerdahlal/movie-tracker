@@ -605,6 +605,7 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
     const { got, prog } = b.tally('2027', { buddy: 'Anne' }, fake, { size: 10, big: true, squares: y.POOL });
     return {
       same: shared(mine, hers), sameBare: shared(m2, h2), n: [mine, hers, m2, h2].map((c) => new Set(c.squares.map((q) => q.id)).size), kinds: [kinds(m2), kinds(h2)],
+      late: b.cardFor('2027', { ...me, couple: { bingo: { 'card:2027': { size: 5, squares: [{ id: 'horror', text: 'x' }] } } } }, true, her).squares.length,
       saved: !!me.couple.bingo['card:2027'], alone: b.cardFor('2027', bare(me), false).squares.length, ids: new Set(y.POOL.map((q) => q.id)).size === y.POOL.length,
       ratings: y.POOL.filter((q) => /\brat(e|ed|ing)\b|\/10|cinema|watchlist/i.test(q.text)).map((q) => q.text),
       horror: got['y:g:horror']?.w.date, films: prog['y:b:films'].n, run: got['y:b:run-film']?.w.date, seasons: prog['y:b:seasons'].n, mini: prog['y:b:mini'].n, long: prog['y:b:longseason'].n, withHer: prog['y:w:seasons'].n,
@@ -612,7 +613,7 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
     };
   });
   assert(!r.same.length && !r.sameBare.length, `squares on both boards: ${r.same} ${r.sameBare}`);
-  assert(r.n.every((n) => n === 100) && r.alone === 100 && r.ids && r.saved, JSON.stringify(r));
+  assert(r.n.every((n) => n === 100) && r.alone === 100 && r.late === 100 && r.ids && r.saved, JSON.stringify(r));
   assert(['together', 'spot', 'country', 'director', 'big'].every((g) => r.kinds[0][g] >= 7 && r.kinds[1][g] >= 7), JSON.stringify(r.kinds));
   assert(!r.ratings.length, `against the house rules: ${r.ratings}`);
   assert(r.horror === '2027-01-15' && r.films === 16 && r.run === '2027-01-10' && r.rewatch === 1, JSON.stringify(r));

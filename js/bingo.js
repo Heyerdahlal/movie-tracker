@@ -205,7 +205,7 @@ function seedOf(state) {
 // What the big yearly board needs to know about one person.
 function profile(period, state) {
   const h = habits(state, period);
-  return { state, seed: seedOf(state), habits: h, kinds: spotKinds(h), saved: state?.couple?.bingo?.[cardKey(period)] };
+  return { state, seed: seedOf(state), habits: h, kinds: spotKinds(h), saved: savedCard(period, state) };
 }
 
 // One person's card. kind: 'mine' (from their habits), 'together' or 'any'.
@@ -263,12 +263,17 @@ function rebuild(saved) {
 // details are refreshed. Saved in each person's own log the first time they
 // open it; until then it is worked out.
 const cardKey = (period) => `card:${period}`;
+// A small card saved for a big-board year (by a phone that hadn't updated yet) doesn't count.
+function savedCard(period, state) {
+  const c = state?.couple?.bingo?.[cardKey(period)];
+  return c?.squares?.length && (!big.isBig(period) || c.size === big.SIZE) ? c : null;
+}
 export function cardFor(period, state, duo, other = null) {
-  const saved = state?.couple?.bingo?.[cardKey(period)];
-  return saved?.squares?.length ? rebuild(saved) : card(period, { self: state, duo, other });
+  const saved = savedCard(period, state);
+  return saved ? rebuild(saved) : card(period, { self: state, duo, other });
 }
 export function keepCard(period, duo, other = null) {
-  if (db.getCouple('bingo')[cardKey(period)]) return;
+  if (savedCard(period, db.getState())) return;
   const c = card(period, { self: db.getState(), duo, other });
   if (c.big) { db.setCouple('bingo', cardKey(period), big.pack(c)); return; }
   db.setCouple('bingo', cardKey(period), { size: c.size, squares: c.squares.map((x) => ({ id: x.id, text: x.text })) });
