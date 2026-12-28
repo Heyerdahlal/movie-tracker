@@ -1006,6 +1006,91 @@ await test('person pages include documentaries about the person, not talk shows 
   noErrors(a.errors, 'person docs');
 });
 
+await test('person pages: hide what is seen, best known first, and who is next from the watch data', async () => {
+  const log = sampleLog();
+  const cast = (...ids) => ids.map((id) => ({ id, name: `Actor ${id}`, character: 'X' }));
+  const add = (id, who, extra = {}, date = null) => {
+    log.movies[id] = { ...log.movies['1'], id: Number(id), title: `Film ${id}`, cast: who, directors: [], collection: null, kw: [], origin: ['US'] }; // complete, so no details are fetched over it
+    log.library[id] = { seen: !date, rating: null, watchlist: false, updatedAt: new Date().toISOString(), ...extra };
+    if (date) log.watches.push({ id: `n${id}`, movieId: id, date, createdAt: date, updatedAt: date });
+  };
+  // 61: three undated. 62: two watched this month. 63: often seen, but nothing left to tick. 65: page we are on.
+  const lately = ymd(new Date(TODAY.getTime() - 5 * 864e5));
+  add('301', cast(61, 65)); add('302', cast(61)); add('303', cast(61));
+  add('304', cast(62), {}, lately); add('305', cast(62), {}, lately);
+  for (const id of ['311', '312', '313', '314', '315']) add(id, cast(63));
+  const a = await open({ log, hash: '#/diary' }); // not Home, which would look some of these people up already
+  await a.page.route('https://api.themoviedb.org/3/person/**', (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').pop());
+    const c = (fid, votes, date) => ({ id: fid, title: `Film ${fid}`, release_date: date, genre_ids: [18], vote_count: votes, character: 'X', order: 1, poster_path: '/x.jpg' });
+    const own = { 65: [c(301, 100, '2001-01-01'), c(401, 9000, '1990-01-01'), c(402, 200, '2020-01-01')], 63: ['311', '312', '313', '314', '315'].map((x) => c(Number(x), 500, '2000-01-01')) }[id] || Array.from({ length: 10 }, (_, i) => c(id * 100 + i, 500, '2005-01-01'));
+    return route.fulfill({ json: { id, name: `Actor ${id}`, known_for_department: 'Acting', profile_path: '/f.jpg', movie_credits: { cast: own, crew: [] }, tv_credits: { cast: [], crew: [] } } });
+  });
+  await go(a.page, '#/person/65');
+  await a.page.waitForSelector('.next-people li');
+  const films = () => a.page.$$eval('.seen-grid .cell-title', (x) => x.map((e) => e.textContent).join());
+  assert(await films() === 'Film 402,Film 301,Film 401', `newest first: ${await films()}`);
+  await a.page.selectOption('#pOrder', 'known');
+  assert(await films() === 'Film 401,Film 402,Film 301', `best known first: ${await films()}`);
+  await a.page.check('#pHide');
+  assert(await films() === 'Film 401,Film 402', `seen one hidden: ${await films()}`);
+  assert(/You've seen 1 of 3/.test(await text(a.page)), 'the count still covers everything');
+  await a.page.click('[data-seen="401"]');
+  await a.page.waitForTimeout(200);
+  assert(await films() === 'Film 401,Film 402' && /You've seen 2 of 3/.test(await text(a.page)), 'a ticked one stays put for now');
+  const names = await a.page.$$eval('.next-people b', (x) => x.map((e) => e.textContent));
+  assert(names.includes('Actor 61') && names.indexOf('Actor 62') < names.indexOf('Actor 61') && names.includes('Actor 62') && !names.includes('Actor 63') && !names.includes('Actor 65'), `recent watching leads, finished people are left out: ${names}`);
+  assert(/2 titles watched in the last year/.test(await a.page.innerText('.next-people')), await a.page.innerText('.next-people'));
+  // Remembered on the next person, reached through "Who's next?".
+  await a.page.click('.next-people a:has-text("Actor 62")');
+  await a.page.waitForSelector('#pHide');
+  assert(/#\/person\/62/.test(a.page.url()) && await a.page.isChecked('#pHide') && await a.page.inputValue('#pOrder') === 'known', 'choices are kept');
+  noErrors(a.errors, 'person page');
+  await a.close();
+});
+
+await test('episodes: whole season in one tap, and finishing a show asks for a rating of it', async () => {
+  const a = await open({ hash: '#/show/10' });
+  const show = () => a.page.evaluate(async () => { const db = await import('/js/db.js'); return { r: db.getEntry('tv:10')?.rating, done: db.showProgress('tv:10').done, n: db.watchesFor('tv:10').length }; });
+  await a.page.waitForSelector('#logEpsBtn');
+  await a.page.click('#logEpsBtn');
+  const chips = await a.page.$$eval('.ep-quick button', (b) => b.map((x) => x.textContent));
+  assert(chips.join('|') === 'Whole season (16)|Rest: 11 to 16', chips.join('|'));
+  await a.page.click('.ep-quick button:has-text("Rest")');
+  assert(await a.page.inputValue('[name="from"]') === '11' && await a.page.inputValue('[name="to"]') === '16', 'fills the boxes');
+  await a.page.click('.log-form button[type="submit"]');
+  await a.page.waitForSelector('.rate-show');
+  assert(/You gave it 9\/10 before/.test(await a.page.innerText('.rate-show')), await a.page.innerText('.rate-show'));
+  await a.page.click('#skipRate');
+  let s = await show();
+  assert(s.done === 16 && s.r === 4.5, `skipping keeps things as they were: ${JSON.stringify(s)}`);
+  assert(/logged/.test(await a.page.innerText('#toast')), 'and still says what was logged');
+  await a.page.click('#toast button');
+  await a.page.waitForTimeout(200);
+  assert((await show()).done === 10, 'undo still works after skipping');
+  // An old date is no fresh memory: no question.
+  await a.page.click('#logEpsBtn');
+  await a.page.click('.ep-quick button:has-text("Rest")');
+  await a.page.fill('[name="date"]', '2020-05-01');
+  await a.page.click('.log-form button[type="submit"]');
+  await a.page.waitForTimeout(200);
+  assert(!(await a.page.isVisible('.rate-show')) && (await show()).done === 16, 'no question for an old date');
+  await a.page.click('#toast button');
+  await a.page.waitForTimeout(200);
+  // Up to 15 the long way, then the last one with the quick button.
+  await a.page.evaluate(async () => { (await import('/js/db.js')).setEpisodesSeen('tv:10', 1, [11, 12, 13, 14, 15], true); });
+  await a.page.click('#nextBtn');
+  await a.page.click('#qeSave');
+  await a.page.waitForSelector('.rate-show');
+  await a.page.click('.rate-show [data-star="7"]');
+  await a.page.click('#saveRate');
+  await a.page.waitForTimeout(200);
+  s = await show();
+  assert(s.done === 16 && s.r === 3.5, `rated 7: ${JSON.stringify(s)}`);
+  noErrors(a.errors, 'finishing a show');
+  await a.close();
+});
+
 await test('goals count titles finished, matching the Full Calendar badge', async () => {
   const log = sampleLog();
   log.goals[YEAR] = { films: 0, episodes: 40, hours: 0, updatedAt: new Date().toISOString() };

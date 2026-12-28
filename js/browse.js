@@ -521,7 +521,10 @@ export function personView(view, id, params) {
   let role = params?.get('r') || '';
   let kind = params?.get('k') === 'tv' ? 'tv' : 'movie';
   let everything = params?.get('all') === '1';
-  let items = [];
+  let items = [], next = null; // next: the "Who's next?" people once found
+  const pref = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+  const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  let hide = pref('personHide') === '1', order = pref('personOrder') === 'known' ? 'known' : 'new';
   const roleNames = { directing: 'Directing', acting: 'Acting', writing: 'Writing' };
   const setUrl = () => history.replaceState(null, '', `#/person/${id}?${new URLSearchParams({ r: role, k: kind, ...(everything ? { all: '1' } : {}) })}`);
 
@@ -534,7 +537,10 @@ export function personView(view, id, params) {
     if (!lists[kind].all.length && lists[kind === 'movie' ? 'tv' : 'movie'].all.length) kind = kind === 'movie' ? 'tv' : 'movie';
     const full = lists[kind].all;
     items = everything ? full : major(full);
+    if (order === 'known') items = [...items].sort((a, b) => b.votes - a.votes);
     const hidden = full.length - items.length;
+    // Films ticked now stay in place until the page is drawn again.
+    const shown = hide ? items.filter((it) => !isSeen(keyOf(it))) : items;
     const cid = db.collectionId('person', id, role);
     const life = [p.birthday ? `Born ${fmtDate(p.birthday)}` : '', p.deathday ? `died ${fmtDate(p.deathday)}` : '', p.placeOfBirth].filter(Boolean).join(' · ');
     app.innerHTML = `<article class="person">
@@ -549,7 +555,10 @@ export function personView(view, id, params) {
           ${kind === 'movie' ? `<button type="button" class="btn ${db.isTracked(cid) ? 'on' : ''}" id="trackBtn">${db.isTracked(cid) ? '✓ In your collections' : 'Track in Collections'}</button>` : ''}
           ${hidden > 0 || everything ? `<button type="button" class="btn" id="allBtn">${everything ? 'Only the well-known ones' : `Show all ${full.length} (incl. ${hidden} minor)`}</button>` : ''}
         </div></section>
-      ${items.length ? seenGrid(items) : '<p class="muted">Nothing here.</p>'}
+      ${items.length ? `<div class="toolbar"><label class="check small"><input type="checkbox" id="pHide" ${hide ? 'checked' : ''}> Hide what I've seen</label>
+        <label class="small">Order <select id="pOrder"><option value="new" ${order === 'new' ? 'selected' : ''}>Newest first</option><option value="known" ${order === 'known' ? 'selected' : ''}>Best known first</option></select></label></div>` : ''}
+      ${shown.length ? seenGrid(shown) : `<p class="muted">${items.length ? `You've seen everything here. 🎉` : 'Nothing here.'}</p>`}
+      <div id="whosNext">${next?.role === role ? next.html : ''}</div>
       ${lists[kind].upcoming.length ? `<section><h2>Coming up</h2><ul class="grid">${lists[kind].upcoming.slice(0, 12).map((x) => `<li><a href="${linkFor(keyOf(x))}">${poster(x.posterPath, x.title)}<span class="cell-meta small"><span class="cell-title">${esc(x.title)}</span><span class="muted">${x.releaseDate ? fmtDate(x.releaseDate) : 'No date yet'}</span></span></a></li>`).join('')}</ul></section>` : ''}
       ${p.biography ? `<details class="bio"><summary>Biography</summary><p class="overview-full">${esc(p.biography)}</p></details>` : ''}
       <p class="muted small">Documentaries and concert films about ${esc(p.name)} are included. Talk shows, award shows and other appearances as themselves are left out.</p>
@@ -561,6 +570,17 @@ export function personView(view, id, params) {
     };
     const ab = app.querySelector('#allBtn');
     if (ab) ab.onclick = () => { everything = !everything; setUrl(); render(); };
+    const ph = app.querySelector('#pHide'), po = app.querySelector('#pOrder');
+    if (ph) ph.onchange = () => { hide = ph.checked; setPref('personHide', hide ? '1' : ''); render(); };
+    if (po) po.onchange = () => { order = po.value; setPref('personOrder', order); render(); };
+    if (next?.role !== role && role !== 'writing') {
+      const mine = next = { role, html: '' };
+      import('./people.js').then((x) => x.whosNext(p, mine.role)).then((html) => {
+        mine.html = html;
+        const el = app.querySelector('#whosNext');
+        if (!view.dead && next === mine && el) el.innerHTML = html;
+      }).catch(() => {});
+    }
     if (kind === 'movie') setCollCache(cid, { keys: major(full).map(keyOf), posterPath: p.profilePath, name: p.name });
   };
   bindGrid(app, () => items, view);

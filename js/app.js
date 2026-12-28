@@ -118,6 +118,41 @@ function logNextEpisode(key) {
   openQuickEpisode(key, p);
 }
 
+// After logging episodes: say so, and when that finished the show, first ask for
+// a rating of the whole show while it's fresh. Not for an old date, and not while
+// more episodes are on the way. was: finished before this entry was saved.
+const FRESH_DAYS = 14;
+function afterEpisodes(key, was, date, msg, undo) {
+  const p = db.showProgress(key);
+  const fresh = (Date.now() - parseDate(date)) / 864e5 <= FRESH_DAYS;
+  if (was || !p.finished || p.show?.nextAir || !fresh) { toast(msg, undo); return; }
+  const had = db.score(db.getEntry(key)?.rating) || null;
+  let rating = had;
+  modal.innerHTML = `<form method="dialog" class="log-form rate-show">
+      <header><h2>Rate the whole show?</h2><p class="muted">You finished ${esc(p.show.title)}${had ? `. You gave it ${fmtScore(had)}/10 before.` : ''}</p></header>
+      <div class="field"><span class="label">Rating</span><span id="logStars"></span></div>
+      <footer><span class="spacer"></span><button type="button" class="btn" id="skipRate">Not now</button><button type="submit" class="btn primary" id="saveRate">Save</button></footer>
+    </form>`;
+  const paint = () => {
+    const el = modal.querySelector('#logStars');
+    el.innerHTML = stars(rating, { interactive: true, size: 'lg' });
+    bindStars(el, () => rating, (r) => { rating = r; paint(); });
+    modal.querySelector('#saveRate').disabled = !rating;
+  };
+  paint();
+  const skip = () => { modal.close(); toast(msg, undo); };
+  modal.querySelector('#skipRate').onclick = skip;
+  modal.querySelector('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!rating) return;
+    const before = db.captureEntry(key);
+    modal.close();
+    db.setRating(key, db.toStored(rating));
+    toast(`${p.show.title} rated ${fmtScore(rating)}/10`, () => db.restoreEntry(key, before));
+  });
+  modal.showModal();
+}
+
 // The details of the last dated entry for this show, to start the quick sheet from.
 function lastEpisodeContext(key) {
   const last = db.watchesFor(key).find((w) => w.where || w.service || w.with?.length);
@@ -169,7 +204,7 @@ function openQuickEpisode(key, p) {
     modal.close();
     const c = db.counts();
     const after = db.showProgress(key);
-    toast(`${m.title} ${label} logged${rating ? ` · ${fmtScore(rating)}/10` : ''} · ${after.finished ? 'show finished! ' : ''}${plural(c.episodesSeen, 'episode')}`, () => db.deleteWatch(w.id));
+    afterEpisodes(key, p.finished, date, `${m.title} ${label} logged${rating ? ` · ${fmtScore(rating)}/10` : ''} · ${after.finished ? 'show finished! ' : ''}${plural(c.episodesSeen, 'episode')}`, () => db.deleteWatch(w.id));
   });
   modal.showModal();
   modal.querySelector('#qeSave').focus();
@@ -965,6 +1000,7 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
         <label>From episode <input type="number" name="from" min="1" max="${maxFor(n)}" value="${from}" inputmode="numeric" required></label>
         <label>To episode <input type="number" name="to" min="1" max="${maxFor(n)}" value="${to}" inputmode="numeric" required></label>
       </div>
+      <div class="ep-quick" role="group" aria-label="Quick pick"></div>
       ${start && !contiguous ? `<p class="muted small">This entry holds ${esc(epLabel(start.season, start.eps))} (${esc(start.eps)}). Saving keeps that list unless you change the numbers.</p>` : ''}
       <p class="muted small" id="epSummary"></p>
       ${start ? '' : `<div class="field"><label class="check"><input type="checkbox" name="undated"> I don't remember when (count without a date)</label></div>`}
@@ -982,7 +1018,20 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
   const form = modal.querySelector('form');
   const fromIn = form.elements.from, toIn = form.elements.to;
   const summary = modal.querySelector('#epSummary');
+  // Whole season and rest of season, up to the last aired episode.
+  const quick = modal.querySelector('.ep-quick');
+  const lastIn = (sn) => db.airedCount(m, sn) || seasons.find((x) => x.n === sn)?.episodes || 0;
+  const paintQuick = () => {
+    const last = lastIn(n), nx = nextIn(n), a = Number(fromIn.value), b = Number(toIn.value);
+    const picks = [[1, last, `Whole season (${last})`], ...(!start && nx > 1 && nx < last ? [[nx, last, `Rest: ${nx} to ${last}`]] : [])];
+    quick.innerHTML = last > 1 ? picks.map(([x, y, name]) => `<button type="button" class="chip ${a === x && b === y ? 'sel' : ''}" data-from="${x}" data-to="${y}">${name}</button>`).join('') : '';
+  };
+  quick.onclick = (e) => {
+    const b = e.target.closest('[data-from]');
+    if (b) { fromIn.value = b.dataset.from; toIn.value = b.dataset.to; paintSummary(); }
+  };
   const paintSummary = () => {
+    paintQuick();
     const a = Number(fromIn.value), b = Number(toIn.value);
     if (!a || !b) { summary.textContent = ''; return; }
     const count = Math.abs(b - a) + 1;
@@ -1028,6 +1077,7 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
     let nums = Array.from({ length: b - a + 1 }, (_, i) => a + i);
     if (start && !contiguous && a === exEps[0] && b === exEps[exEps.length - 1] && n === Number(start.season)) nums = exEps;
     if (!db.getShow(key) && (m.fetchedAt || partnerEntry)) db.saveShow(m);
+    let after = null;
     if (undatedBox?.checked) {
       const before = JSON.parse(JSON.stringify(db.getEntry(key)?.eps || {}));
       db.setEpisodesSeen(key, n, nums, true);
@@ -1040,12 +1090,14 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
         db.updateWatch(existing.id, { date, rating: db.toStored(rating), note: form.elements.note.value, season: n, eps: db.toRanges(nums), ...ctx.read(form) });
         toast('Diary entry updated', () => undoEdit(old));
       } else {
+        const was = db.showProgress(key).finished;
         const w = db.addEpisodeWatch({ showId: key, season: n, episodes: nums, date, rating: db.toStored(rating), note: form.elements.note.value, ...ctx.read(form) });
         const unanswer = partnerEntry?.saved(w);
-        toast(`${epLabel(n, w.eps)} logged · ${plural(db.counts().episodesSeen, 'episode')} seen`, () => { unanswer?.(); db.deleteWatch(w.id); });
+        after = () => afterEpisodes(key, was, date, `${epLabel(n, w.eps)} logged · ${plural(db.counts().episodesSeen, 'episode')} seen`, () => { unanswer?.(); db.deleteWatch(w.id); });
       }
     }
     modal.close();
+    after?.();
   });
   modal.showModal();
 }
