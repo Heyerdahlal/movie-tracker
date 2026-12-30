@@ -83,6 +83,9 @@
 //                (half a year), then may come back. Never a permanent ban.
 //   prices:      { [service]: { monthly, updatedAt } } what a streaming service
 //                costs a month, in kroner, for the money stats.
+//   watches[].time   "21:40", local time, when you finished watching. Empty when
+//                not known.
+//   watches[].felt   how it went, any of context.js FEELINGS: ["laughed"].
 //   watches[].price  what a cinema ticket (or rental) cost, in kroner.
 
 const DB_NAME = 'movie-tracker';
@@ -360,8 +363,10 @@ export function restoreEntry(key, copy) {
 // ---- Dated watches (diary) ------------------------------------------------
 
 // Where, how and with whom. Empty values are left out to keep the log small.
-function context({ where, service, with: people, price } = {}) {
+function context({ where, service, with: people, price, time, felt } = {}) {
   const out = {};
+  if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time || '')) out.time = time;
+  if (felt?.length) out.felt = [...new Set(felt)];
   if (where) out.where = where;
   const kr = Math.round(Number(String(price ?? '').replace(',', '.')) || 0);
   if (kr > 0 && kr < 100000) out.price = kr;
@@ -409,11 +414,12 @@ export function addEpisodeWatch({ showId, season, episodes, date, rating = null,
 export function updateWatch(id, patch) {
   const w = state.watches.find((x) => x.id === id);
   if (!w) return;
-  const { where, service, with: people, price, ...rest } = patch;
+  const { where, service, with: people, price, time, felt, ...rest } = patch;
   Object.assign(w, rest, { note: (patch.note ?? w.note ?? '').trim(), updatedAt: new Date().toISOString() });
-  if ('where' in patch || 'service' in patch || 'with' in patch || 'price' in patch) {
-    const keep = { where: 'where' in patch ? where : w.where, service: 'service' in patch ? service : w.service, with: 'with' in patch ? people : w.with, price: 'price' in patch ? price : w.price };
-    delete w.where; delete w.service; delete w.with; delete w.price;
+  const extras = { where, service, with: people, price, time, felt };
+  if (Object.keys(extras).some((k) => k in patch)) {
+    const keep = {};
+    for (const k of Object.keys(extras)) { keep[k] = k in patch ? extras[k] : w[k]; delete w[k]; }
     Object.assign(w, context(keep));
   }
   // Editing the rating on a film's diary entry (clearing it too) changes the film's.

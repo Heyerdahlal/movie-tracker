@@ -1190,8 +1190,59 @@ await test('quick "Watched" on an episode asks rating, platform and company, sta
   // Home "Next up" opens the same sheet.
   await go(a.page, '#/');
   const b = await a.page.$('[data-next="tv:10"]');
-  if (b) { await b.click(); await a.page.waitForSelector('dialog .quick-ep'); await a.page.click('dialog #cancel'); }
+  if (b) { await a.page.click('[data-next="tv:10"]'); await a.page.waitForSelector('dialog .quick-ep'); await a.page.click('dialog #cancel'); } // by selector: Home may redraw in between
   noErrors(a.errors, 'quick episode');
+  await a.close();
+});
+
+await test('time of day and feelings: filled in for today, kept through edit, undo and sync', async () => {
+  const now = new Date(TODAY); now.setHours(21, 40, 0, 0);
+  const a = await open({ hash: '#/movie/2', now });
+  await a.page.waitForSelector('#logBtn');
+  await a.page.click('#logBtn');
+  const t = () => a.page.inputValue('dialog input[name=time]');
+  const setDate = (d) => a.page.fill('dialog input[name=date]', d);
+  assert(await t() === '21:40', `today starts at the clock, got "${await t()}"`);
+  await setDate('2020-05-05');
+  assert(await t() === '', 'an earlier date starts without a time');
+  await setDate(ymd(now));
+  assert(await t() === '21:40', 'back to today, back to the clock');
+  await a.page.fill('dialog input[name=time]', '01:15');
+  await setDate('2020-05-05');
+  assert(await t() === '01:15', 'a typed time stays');
+  await a.page.click('dialog .felt .chip-check:has-text("Laughed")');
+  await a.page.click('dialog .felt .chip-check:has-text("Cried")');
+  if (process.env.SHOT_TIME) await a.page.screenshot({ path: process.env.SHOT_TIME });
+  await a.page.click('dialog button[type=submit]');
+  await waitCloud(a.gh, 'reel-log.json', (l) => l.watches.some((w) => w.movieId === '2' && w.date === '2020-05-05' && w.time === '01:15' && w.felt.join() === 'laughed,cried'));
+  const get = () => a.page.evaluate(async () => (await import('/js/db.js')).watchesFor('2').find((w) => w.date === '2020-05-05'));
+  const id = (await get()).id;
+  await a.page.click(`[data-watch="${id}"]`);
+  assert(await t() === '01:15' && await a.page.isChecked('dialog input[name=felt][value=cried]'), 'the edit form shows what was saved');
+  await a.page.click('dialog .felt .chip-check:has-text("Cried")');
+  await a.page.fill('dialog input[name=time]', '');
+  await a.page.click('dialog button[type=submit]');
+  await a.page.waitForTimeout(200);
+  let w = await get();
+  assert(!w.time && w.felt.join() === 'laughed', `edited: ${JSON.stringify(w)}`);
+  await a.page.click('#toast button');
+  await a.page.waitForTimeout(200);
+  w = await get();
+  assert(w.time === '01:15' && w.felt.join() === 'laughed,cried', `undone: ${JSON.stringify(w)}`);
+  await a.page.evaluate(async (i) => (await import('/js/db.js')).updateWatch(i, { note: 'x' }), id);
+  assert((await get()).time === '01:15', 'an unrelated edit keeps the time');
+  // An older entry has no time, and opening it must not invent one.
+  await go(a.page, '#/show/10');
+  await a.page.waitForSelector('#nextBtn');
+  await a.page.click('#nextBtn');
+  await a.page.click('#qeSave');
+  await a.page.waitForTimeout(200);
+  const ep = await a.page.evaluate(async () => (await import('/js/db.js')).watchesFor('tv:10').find((x) => x.eps === '11'));
+  assert(ep.time === '21:40' && !ep.felt, `a quick episode gets the time by itself: ${JSON.stringify(ep)}`);
+  const old = await a.page.evaluate(async () => (await import('/js/db.js')).watchesFor('tv:10').find((x) => !x.time)?.id);
+  await a.page.click(`[data-watch="${old}"]`);
+  assert(await t() === '', 'an older entry stays without a time');
+  noErrors(a.errors, 'time and feelings');
   await a.close();
 });
 
