@@ -30,6 +30,7 @@ import * as favs from './favs.js';
 import * as historyPage from './history.js';
 import * as checker from './check.js';
 import * as wrapped from './wrapped.js';
+import * as ys from './year-stats.js';
 import * as onThisDay from './onthisday.js';
 import * as worldmap from './worldmap.js';
 import * as money from './money.js';
@@ -1380,6 +1381,21 @@ function rankBars(rows, { label, value, detail, link } = {}) {
 
 const titleDetail = (r) => `${plural(r.titles, 'title')} · ${hoursText(r.minutes)}${r.avg ? ` · avg ${r.avg.toFixed(1)}/10` : ''}`;
 
+// One breakdown panel, by number of titles or by average rating.
+function breakdown(deep, best, heading, group, count = 10, { label = (x) => x.label, link = null } = {}) {
+  const g = deep.group(group);
+  const rows = (best ? g.best : g.most).slice(0, count);
+  return `<section class="panel"><h2>${heading}</h2>${best && !rows.length ? '<p class="muted small">Not enough ratings yet.</p>' : rankBars(rows, { label, link, value: best ? (x) => Math.round(x.avg * 10) / 10 : (x) => x.titles, detail: titleDetail })}</section>`;
+}
+
+// Hours for each week of a year, from 1 January.
+function weeksPanel(deep) {
+  const on = deep.weeks.filter((w) => w.minutes);
+  if (on.length < 2) return '';
+  const first = (w) => new Date(Number(deep.year), 0, 1 + (w.n - 1) * 7).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return `<section class="panel weeks"><h2>Week by week</h2>${miniColumns(deep.weeks, { label: (x) => (x.n % 13 === 1 ? first(x) : ''), value: (x) => x.minutes, tip: (x) => `Week from ${first(x)}: ${hoursText(x.minutes)}` })}</section>`;
+}
+
 function posterRow(list, meta) {
   const s = db.getState();
   return `<div class="row-scroll">${list.map((x) => {
@@ -1429,8 +1445,13 @@ function periodChips(period, base = '#/stats') {
 
 function statsView(view, _, params) {
   const period = params?.get('p') || 'all';
+  let crewOpen = false;
+  const without = ys.missing(period).length;
+  const lookup = without ? `${plural(without, 'title')} still need${without === 1 ? 's' : ''} crew and studio details. The app fills them in little by little on its own.` : '';
+  let best = false; // breakdowns by highest rating instead of most watched
   const render = () => {
-    const r = stats.compute(period);
+    const deep = ys.compute(period);
+    const r = deep.r;
     const t = r.totals;
     const c = db.counts();
     const empty = !t.movies && !t.shows;
@@ -1495,16 +1516,30 @@ function statsView(view, _, params) {
         ${money.statsPanel(period)}
       </div>
 
+      ${period !== 'all' ? weeksPanel(deep) : ''}
+
+      <div class="section-head breakdown-head"><h2>Breakdowns</h2><span class="filter-row" role="group" aria-label="Sort breakdowns by"><button type="button" class="chip ${best ? '' : 'sel'}" data-best="0">Most watched</button><button type="button" class="chip ${best ? 'sel' : ''}" data-best="1">Highest rated</button></span></div>
+      ${best ? '<p class="muted small">Your average rating, for names with at least three rated titles.</p>' : ''}
       <div class="two-col">
-        <section class="panel"><h2>Genres</h2>${rankBars(r.genres, { label: (x) => x.key, value: (x) => x.titles, detail: titleDetail })}</section>
-        <section class="panel"><h2>Languages</h2>${rankBars(r.languages, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
-        <section class="panel"><h2>Decades</h2>${rankBars(r.decades, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>
+        ${breakdown(deep, best, 'Genres', 'genres', 12)}
+        ${breakdown(deep, best, 'Languages', 'languages')}
+        ${breakdown(deep, best, 'Countries', 'countries', 10, { label: (x) => browseUi.regionName(x.key) })}
+        ${best ? breakdown(deep, best, 'Decades', 'decades') : `<section class="panel"><h2>Decades</h2>${rankBars(r.decades, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail })}</section>`}
         <section class="panel"><h2>Ratings <span class="count">${t.rated ? `${plural(t.rated, 'rated', 'rated')} · avg ${t.avgRating.toFixed(1)}/10` : ''}</span></h2>
           ${t.rated ? miniColumns(r.ratingBuckets, { label: (x) => (x.key % 1 ? '' : String(x.key)), value: (x) => x.count, tip: (x) => `${fmtScore(x.key)}/10: ${plural(x.count, 'title')}` }) + '<p class="muted small center">0.5 to 10</p>' : '<p class="muted small">Rate a few titles to see your spread.</p>'}</section>
-        <section class="panel"><h2>Directors</h2>${rankBars(r.directors, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail, link: personLink })}</section>
-        <section class="panel"><h2>Actors</h2>${rankBars(r.actors, { label: (x) => x.label, value: (x) => x.titles, detail: titleDetail, link: personLink })}</section>
+        ${breakdown(deep, best, 'Directors', 'directors', 10, { link: personLink })}
+        ${breakdown(deep, best, 'Actors', 'actors', 10, { link: personLink })}
+        ${breakdown(deep, best, 'Studios', 'studios')}
       </div>
+      <details class="panel crew-more" ${crewOpen ? 'open' : ''}><summary><b>More crew</b> <span class="muted small">writers, camera, music and editing</span></summary>
+        <div class="two-col flat">
+          ${[['Writers', 'writers'], ['Camera', 'camera'], ['Music', 'music'], ['Editing', 'editing']].map(([h, g]) => breakdown(deep, best, h, g, 8, { link: personLink })).join('')}
+        </div>
+        ${lookup ? `<p class="muted small">${lookup}</p>` : ''}
+      </details>
 
+      ${deep.extremes.length >= 3 ? `<section><h2>Highs and lows</h2>${posterRow(deep.extremes, (x) => `<b>${esc(x.label)}</b><span class="muted">${esc(x.detail)}</span>`)}</section>` : ''}
+      ${period !== 'all' && deep.milestones.length > 1 ? `<section><h2>Milestones</h2>${posterRow(deep.milestones, (x) => `<b>${x.n === 1 ? 'First finished' : `Number ${x.n}`}</b><span class="muted">${fmtDate(x.date)}</span>`)}</section>` : ''}
       ${r.mostEpisodes.length ? `<section><h2>Most episodes</h2>${posterRow(r.mostEpisodes, (x) => `<span>${plural(x.eps, 'episode')}</span><span class="muted">${hoursText(x.minutes)}</span>`)}</section>` : ''}
       ${r.mostRewatched.length ? `<section><h2>Most rewatched</h2>${posterRow(r.mostRewatched, (x) => `<span>${x.views}× watched</span>${x.rating ? stars(x.rating, { size: 'sm' }) : ''}`)}</section>` : ''}
       ${r.topRated.length ? `<section><h2>Highest rated</h2>${posterRow(r.topRated, (x) => stars(x.rating, { size: 'sm' }))}</section>` : ''}
@@ -1513,6 +1548,9 @@ function statsView(view, _, params) {
       `}`;
     bindTips(app);
     bindGoals(app);
+    app.querySelectorAll('[data-best]').forEach((b) => (b.onclick = () => { best = b.dataset.best === '1'; render(); }));
+    const more = app.querySelector('.crew-more');
+    if (more) more.ontoggle = () => { crewOpen = more.open; };
     heatmap.bind(app, r.all ? String(new Date().getFullYear()) : period);
   };
   view.refresh = render;

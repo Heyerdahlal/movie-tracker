@@ -33,7 +33,7 @@ const MAKE = new Set(['Science Fiction', 'Sci-Fi & Fantasy', 'Fantasy', 'superhe
 // Each has a label, roughly how big a share of an ordinary log it takes (so
 // the name picks what stands out rather than Drama for everyone), and the
 // word it gives the name (none for kinds that read oddly there).
-const KINDS = {
+export const KINDS = {
   Drama: ['Drama', 0.45, 'Drama'], Comedy: ['Comedy', 0.3, 'Comedy'], Action: ['Action', 0.2, 'Action'], 'Action & Adventure': ['Action', 0.2, 'Action'],
   Thriller: ['Thriller', 0.2, 'Thriller'], Adventure: ['Adventure', 0.15, 'Adventure'], Romance: ['Romance', 0.12, 'Romance'], Crime: ['Crime', 0.15, 'Crime'],
   Animation: ['Animation', 0.08, 'Animation'], Horror: ['Horror', 0.08, 'Horror'], 'Science Fiction': ['Sci-fi', 0.08, 'Sci-Fi'], 'Sci-Fi & Fantasy': ['Sci-fi', 0.08, 'Sci-Fi'],
