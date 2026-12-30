@@ -1175,3 +1175,4 @@ body.festive::before {
 .crew-more { margin-bottom: 24px; }
 .crew-more summary { cursor: pointer; }
 .crew-more .panel { border: 0; padding: 0; }
+.chip-check[hidden] { display: none !important; }

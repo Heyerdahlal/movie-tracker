@@ -1258,8 +1258,12 @@ await test('time of day and feelings: filled in for today, kept through edit, un
   await setDate('2020-05-05');
   assert(await t() === '01:15', 'a typed time stays');
   await a.page.click('dialog .felt .chip-check:has-text("Laughed")');
-  await a.page.click('dialog .felt .chip-check:has-text("Cried")');
+  const shown = () => a.page.$$eval('dialog .felt .chip-check', (c) => c.filter((x) => x.offsetParent).length);
+  assert(await shown() === 8, `eight reactions to start with, got ${await shown()}`);
   if (process.env.SHOT_TIME) await a.page.screenshot({ path: process.env.SHOT_TIME });
+  await a.page.click('dialog [data-felt-more]');
+  assert(await shown() === 18 && await a.page.isChecked('dialog input[name=felt][value=laughed]'), 'More shows the rest and keeps what was picked');
+  await a.page.click('dialog .felt .chip-check:has-text("Cried")');
   await a.page.click('dialog button[type=submit]');
   await waitCloud(a.gh, 'reel-log.json', (l) => l.watches.some((w) => w.movieId === '2' && w.date === '2020-05-05' && w.time === '01:15' && w.felt.join() === 'laughed,cried'));
   const get = () => a.page.evaluate(async () => (await import('/js/db.js')).watchesFor('2').find((w) => w.date === '2020-05-05'));

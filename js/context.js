@@ -25,12 +25,28 @@ export const pastPeople = () => usage('with');
 export const pastServices = () => usage('service');
 
 // How it went, one tap each and any number of them. Never tied to the rating.
-export const FEELINGS = { laughed: ['😂', 'Laughed'], cried: ['😭', 'Cried'], scared: ['😱', 'Scared'], tense: ['😬', 'On edge'], amazed: ['🤯', 'Blown away'], cosy: ['🥰', 'Cosy'], bored: ['🥱', 'Bored'], slept: ['😴', 'Fell asleep'] };
+export const FEELINGS = {
+  laughed: ['😂', 'Laughed'], sad: ['😢', 'Sad'], cried: ['😭', 'Cried'], scared: ['😱', 'Scared'], tense: ['😬', 'On edge'], amazed: ['🤯', 'Blown away'], bored: ['🥱', 'Bored'], slept: ['😴', 'Fell asleep'],
+  moved: ['🥺', 'Touched'], cosy: ['🥰', 'Cosy'], swooned: ['😍', 'Swooned'], pumped: ['🤩', 'Pumped'], shocked: ['😮', 'Shocked'], thinking: ['🤔', 'Made me think'], nostalgic: ['🕰️', 'Nostalgic'],
+  confused: ['😕', 'Confused'], angry: ['😡', 'Angry'], grossed: ['🤢', 'Grossed out'],
+};
+const FELT_SHOWN = 8; // the rest wait behind "More"
+
+// Your most used ones come first; the order above fills in the rest.
+function feelingOrder() {
+  const used = new Map();
+  for (const w of db.getState().watches) for (const f of w.felt || []) used.set(f, (used.get(f) || 0) + 1);
+  return Object.keys(FEELINGS).sort((a, b) => (used.get(b) || 0) - (used.get(a) || 0));
+}
 
 export function feelingField(existing = null) {
   const on = existing?.felt || [];
+  const chips = feelingOrder().map((k, i) => {
+    const [icon, label] = FEELINGS[k];
+    return `<label class="chip-check" ${i >= FELT_SHOWN && !on.includes(k) ? 'hidden' : ''}><input type="checkbox" name="felt" value="${k}" ${on.includes(k) ? 'checked' : ''}><span>${icon} ${esc(label)}</span></label>`;
+  });
   return `<fieldset class="ctx felt"><legend>How was it? <span class="muted small">(optional)</span></legend>
-    <div class="chip-pick">${Object.entries(FEELINGS).map(([k, [icon, label]]) => `<label class="chip-check"><input type="checkbox" name="felt" value="${k}" ${on.includes(k) ? 'checked' : ''}><span>${icon} ${esc(label)}</span></label>`).join('')}</div></fieldset>`;
+    <div class="chip-pick">${chips.join('')}<button type="button" class="chip" data-felt-more>More…</button></div></fieldset>`;
 }
 
 // The time you finished watching. A new entry dated today follows the clock
@@ -81,6 +97,8 @@ export function bind(root) {
     time.addEventListener('input', () => { delete time.dataset.auto; });
     root.elements.date?.addEventListener('change', () => followClock(root));
   }
+  const more = root.querySelector('[data-felt-more]');
+  if (more) more.onclick = () => { root.querySelectorAll('.felt .chip-check').forEach((c) => { c.hidden = false; }); more.remove(); };
   const svc = root.querySelector('.svc');
   const price = root.querySelector('.price');
   const showPrice = () => { if (price) price.hidden = !paidFor(root.querySelector('input[name=where]:checked')?.value || '', root.querySelector('input[name=service]')?.value) && !price.querySelector('input').value; };
