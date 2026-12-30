@@ -77,7 +77,7 @@ section { margin-bottom: 24px; }
 .tag { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
 .link { background: none; border: 0; color: var(--accent); padding: 0; cursor: pointer; }
 
-input[type=search], input[type=password], input[type=date], textarea, select {
+input[type=search], input[type=password], input[type=date], input[type=time], textarea, select {
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%;
 }
 select { width: auto; padding: 6px 10px; }
@@ -1161,3 +1161,8 @@ body.festive::before {
 .next-people img, .next-people .no-photo { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; background: var(--line); }
 .next-people b, .next-people .small { display: block; }
 #whosNext section { margin-top: 24px; }
+
+/* ---- Time and feelings on a log form ---- */
+.when-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.when-row input { width: 100%; min-width: 0; }
+#ctxBox { display: flex; flex-direction: column; gap: 14px; }

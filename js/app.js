@@ -170,9 +170,10 @@ function openQuickEpisode(key, p) {
       <header><h2>Watched ${esc(label)}</h2><p class="muted">${esc(m.title)}<span id="qeName"></span></p></header>
       <div class="field"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
       ${prev ? '<p class="muted small">Where and with whom are filled in as last time. Change them if tonight was different.</p>' : ''}
+      ${ctx.feelingField()}
       ${ctx.fields(prev, key)}
-      <details class="qe-more"><summary class="muted small">Not today, or add a note</summary>
-        <label>Date watched <input type="date" name="date" max="${todayStr()}" value="${todayStr()}"></label>
+      <details class="qe-more"><summary class="muted small">Not just now, or add a note</summary>
+        <div class="when-row"><label>Date watched <input type="date" name="date" max="${todayStr()}" value="${todayStr()}"></label>${ctx.timeField()}</div>
         <label>Note <textarea name="note" rows="2" placeholder="Optional"></textarea></label>
       </details>
       <footer>
@@ -622,7 +623,7 @@ function movie(view, id) {
 
 // Undo an edit to a diary entry: put every field back as it was.
 function undoEdit(old) {
-  const patch = { date: old.date, rating: old.rating || null, note: old.note || '', where: old.where || '', service: old.service || '', with: old.with || [] };
+  const patch = { date: old.date, rating: old.rating || null, note: old.note || '', where: old.where || '', service: old.service || '', with: old.with || [], price: old.price || '', time: old.time || '', felt: old.felt || [] };
   if (old.kind === 'tv') Object.assign(patch, { season: old.season, eps: old.eps });
   db.updateWatch(old.id, patch);
 }
@@ -637,8 +638,9 @@ function openLog(m, existing = null, from = null) {
     <form method="dialog" class="log-form">
       <header><h2>${from ? esc(from.title) : existing ? 'Edit diary entry' : priorWatched ? 'Log a rewatch' : 'Log a watch'}</h2>
         <p class="muted">${esc(m.title)} ${esc(m.year)}</p>${from ? `<p class="small">${esc(from.text)}</p>` : ''}</header>
-      <label>Date watched <input type="date" name="date" required max="${todayStr()}" value="${existing ? existing.date : from?.date || todayStr()}"></label>
+      <div class="when-row"><label>Date watched <input type="date" name="date" required max="${todayStr()}" value="${existing ? existing.date : from?.date || todayStr()}"></label>${ctx.timeField(existing || from, !existing)}</div>
       <div class="field"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
+      ${ctx.feelingField(existing)}
       ${ctx.fields(existing || from, id)}
       ${existing ? '' : match.secretHint()}
       <label>Note <textarea name="note" rows="3" placeholder="What you thought (optional)">${esc(existing?.note || '')}</textarea></label>
@@ -1004,9 +1006,9 @@ function openEpisodeLog(m, { season = null, seasonData = {}, existing = null, fr
       ${start && !contiguous ? `<p class="muted small">This entry holds ${esc(epLabel(start.season, start.eps))} (${esc(start.eps)}). Saving keeps that list unless you change the numbers.</p>` : ''}
       <p class="muted small" id="epSummary"></p>
       ${start ? '' : `<div class="field"><label class="check"><input type="checkbox" name="undated"> I don't remember when (count without a date)</label></div>`}
-      <label id="dateLabel">Date watched <input type="date" name="date" max="${todayStr()}" value="${start?.date || todayStr()}"></label>
+      <div class="when-row" id="dateLabel"><label>Date watched <input type="date" name="date" max="${todayStr()}" value="${start?.date || todayStr()}"></label>${ctx.timeField(start, !existing)}</div>
       <div class="field" id="rateField"><span class="label">Rating</span><span id="logStars"></span><button type="button" class="link" id="clearRating">Clear</button></div>
-      <div id="ctxBox">${ctx.fields(start, key)}</div>
+      <div id="ctxBox">${ctx.feelingField(existing)}${ctx.fields(start, key)}</div>
       <label id="noteLabel">Note <textarea name="note" rows="2" placeholder="Optional">${esc(existing?.note || '')}</textarea></label>
       <footer>
         ${existing ? '<button type="button" class="btn danger" id="del">Delete</button>' : ''}

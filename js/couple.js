@@ -145,7 +145,7 @@ async function openLogToo(w) {
   if (modal.open) return;
   const me = partner.selfName();
   const from = {
-    date: w.date, season: w.season, eps: w.eps, where: w.where || '', service: w.service || '',
+    date: w.date, season: w.season, eps: w.eps, time: w.time || '', where: w.where || '', service: w.service || '',
     with: [partner.name(), ...(w.with || []).filter((n) => !sameName(n, me))],
     title: `Watched with ${partner.name()}`,
     text: `${partner.name()} logged this. The date, place and company are filled in to match. The rating is yours.`,

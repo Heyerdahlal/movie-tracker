@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
 import * as sync from './sync.js';
-import { esc } from './ui.js';
+import { esc, todayStr } from './ui.js';
 
 export const PLACES = { cinema: 'Cinema', home: 'Home', friends: "Friend's place", travel: 'On the go', other: 'Elsewhere' };
 export const PLACE_ICON = { cinema: '🎟', home: '🛋', friends: '🏠', travel: '✈', other: '📍' };
@@ -23,6 +23,27 @@ function usage(field) {
 
 export const pastPeople = () => usage('with');
 export const pastServices = () => usage('service');
+
+// How it went, one tap each and any number of them. Never tied to the rating.
+export const FEELINGS = { laughed: ['😂', 'Laughed'], cried: ['😭', 'Cried'], scared: ['😱', 'Scared'], tense: ['😬', 'On edge'], amazed: ['🤯', 'Blown away'], cosy: ['🥰', 'Cosy'], bored: ['🥱', 'Bored'], slept: ['😴', 'Fell asleep'] };
+
+export function feelingField(existing = null) {
+  const on = existing?.felt || [];
+  return `<fieldset class="ctx felt"><legend>How was it? <span class="muted small">(optional)</span></legend>
+    <div class="chip-pick">${Object.entries(FEELINGS).map(([k, [icon, label]]) => `<label class="chip-check"><input type="checkbox" name="felt" value="${k}" ${on.includes(k) ? 'checked' : ''}><span>${icon} ${esc(label)}</span></label>`).join('')}</div></fieldset>`;
+}
+
+// The time you finished watching. A new entry dated today follows the clock
+// until you type a time; any other date starts empty, since the clock says
+// nothing about when you watched it.
+const nowTime = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+export function timeField(existing = null, isNew = !existing) {
+  return `<label class="time-field">Finished at <input type="time" name="time" value="${esc(existing?.time || '')}" ${isNew && !existing?.time ? 'data-auto="1"' : ''}></label>`;
+}
+function followClock(form) {
+  const t = form.elements.time;
+  if (t?.dataset.auto) t.value = form.elements.date?.value === todayStr() ? nowTime() : '';
+}
 
 // HTML for the fields. key = the title, so its Norway streaming services can be suggested.
 export function fields(existing = null, key = null) {
@@ -54,6 +75,12 @@ const PAID = /rent|bought|buy|kjøp|lei|purchase|store/i;
 export const paidFor = (where, service) => where === 'cinema' || PAID.test(service || '');
 
 export function bind(root) {
+  const time = root.elements?.time;
+  if (time) {
+    followClock(root);
+    time.addEventListener('input', () => { delete time.dataset.auto; });
+    root.elements.date?.addEventListener('change', () => followClock(root));
+  }
   const svc = root.querySelector('.svc');
   const price = root.querySelector('.price');
   const showPrice = () => { if (price) price.hidden = !paidFor(root.querySelector('input[name=where]:checked')?.value || '', root.querySelector('input[name=service]')?.value) && !price.querySelector('input').value; };
@@ -90,19 +117,22 @@ function addNames(root, text) {
 }
 
 export function read(form) {
+  followClock(form);
   const fd = new FormData(form);
   const people = [...fd.getAll('with'), ...String(fd.get('withNew') || '').split(',')];
   const where = fd.get('where') || '';
   const service = where === 'cinema' ? '' : fd.get('service') || '';
-  return { where, service, with: db.cleanNames(people), price: paidFor(where, service) || fd.get('price') ? fd.get('price') || '' : '' };
+  return { where, service, with: db.cleanNames(people), price: paidFor(where, service) || fd.get('price') ? fd.get('price') || '' : '', time: fd.get('time') || '', felt: fd.getAll('felt') };
 }
 
-// Short line for diary rows: "🎟 Cinema · with Ida, Jon"
+// Short line for diary rows: "🕘 21:40 · 🎟 Cinema · with Ida, Jon · 😂 Laughed"
 export function summary(w) {
   const bits = [];
+  if (w.time) bits.push(`🕘 ${w.time}`);
   if (w.where) bits.push(`${PLACE_ICON[w.where] || ''} ${PLACES[w.where] || w.where}`);
   if (w.service) bits.push(w.service);
   if (w.price) bits.push(`${w.price} kr`);
   if (w.with?.length) bits.push(`with ${w.with.join(', ')}`);
+  for (const f of w.felt || []) if (FEELINGS[f]) bits.push(FEELINGS[f].join(' '));
   return bits.join(' · ');
 }
