@@ -121,6 +121,8 @@ export function pickTrailer(videos, lang) {
   return best ? { key: best.key, name: best.name || 'Trailer' } : null;
 }
 
+const pickCrew = (crew, job) => crew.filter((c) => c.job === job).slice(0, 2).map((c) => ({ id: c.id, name: c.name }));
+
 // Full details, shaped into the snapshot we store with the library.
 // Everything version 2 stats need is captured here.
 export async function details(id) {
@@ -137,6 +139,7 @@ export async function details(id) {
     genres: (m.genres || []).map((g) => g.name),
     directors: crew.filter((c) => c.job === 'Director').map((c) => ({ id: c.id, name: c.name })),
     writers: crew.filter((c) => c.department === 'Writing').slice(0, 4).map((c) => ({ id: c.id, name: c.name })),
+    crew: { camera: pickCrew(crew, 'Director of Photography'), music: pickCrew(crew, 'Original Music Composer'), editing: pickCrew(crew, 'Editor') },
     cast: (m.credits?.cast || []).slice(0, 12).map((c) => ({ id: c.id, name: c.name, character: c.character, profilePath: c.profile_path })),
     countries: (m.production_countries || []).map((c) => c.iso_3166_1),
     origin: m.origin_country || [],
@@ -147,6 +150,7 @@ export async function details(id) {
     backdropPath: m.backdrop_path,
     imdbId: m.imdb_id || null,
     tmdbRating: m.vote_average,
+    votes: m.vote_count || 0,
     collection: m.belongs_to_collection ? { id: m.belongs_to_collection.id, name: m.belongs_to_collection.name } : null,
     companies: (m.production_companies || []).slice(0, 5).map((c) => c.name),
     kw: badgeKeywords(m.keywords?.keywords),
@@ -190,6 +194,8 @@ export async function showDetails(id) {
     backdropPath: t.backdrop_path,
     imdbId: t.external_ids?.imdb_id || null,
     tmdbRating: t.vote_average,
+    votes: t.vote_count || 0,
+    companies: (t.production_companies || []).slice(0, 5).map((c) => c.name),
     episodeRuntime: avg.length ? Math.round(avg.reduce((a, b) => a + b, 0) / avg.length) : (last?.runtime || next?.runtime || (isAnimation ? 24 : 45)),
     numberOfSeasons: t.number_of_seasons || 0,
     numberOfEpisodes: t.number_of_episodes || 0,

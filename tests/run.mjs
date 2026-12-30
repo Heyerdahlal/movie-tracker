@@ -428,20 +428,67 @@ await test('Wrapped: slides for you and your partner, and a picture can be made'
   const a = await open({ partner: true, now: new Date(TODAY.getFullYear(), 11, 27, 12) });
   await a.page.waitForTimeout(800);
   await go(a.page, `#/wrapped/${YEAR}`);
-  await a.page.waitForSelector('.wr-slide');
-  let t = await text(a.page);
-  assert(new RegExp(YEAR).test(t), 'intro shows the year');
+  const slide = () => a.page.$eval('.wr-slide', (e) => ({ kind: e.dataset.kind, text: e.textContent }));
+  await a.page.waitForSelector('.wr-slide > svg');
+  let t = await slide();
+  assert(t.kind === 'intro' && t.text.includes(YEAR), `the first slide shows the year: ${JSON.stringify(t)}`);
   await a.page.click('#wrNext');
-  t = await a.page.$eval('.wr-slide', (e) => e.innerText);
-  assert(/hours/.test(t), `second slide is hours: ${t}`);
-  const size = await a.page.evaluate(async (y) => {
+  t = await slide();
+  assert(t.kind === 'ring' && /hours/.test(t.text), `second slide is hours: ${JSON.stringify(t)}`);
+  const made = await a.page.evaluate(async (y) => {
     const w = await import('/js/wrapped.js');
     const s = w.slides(y);
-    const blob = await w.drawSlide(s[s.length - 1], s.length - 1, s.length, 'Your ' + y);
-    return { n: s.length, bytes: blob?.size || 0, top: s.some((x) => x.kind === 'top') };
+    const out = [];
+    for (const x of s) {
+      const blob = await w.drawSlide(x);
+      const im = blob && await createImageBitmap(blob);
+      out.push([x.kind, im?.width, im?.height, blob?.size > 5000, /undefined|NaN|\[object/.test(x.draw())]);
+    }
+    return out;
   }, YEAR);
-  assert(size.n >= 6 && size.bytes > 1000 && size.top, JSON.stringify(size));
+  assert(made.length >= 8 && made.some((x) => x[0] === 'top'), `slides: ${made.map((x) => x[0])}`);
+  for (const [kind, w, h, big, bad] of made) assert(w === 1080 && h === 1920 && big && !bad, `${kind}: ${w} x ${h}, big ${big}, bad text ${bad}`);
+  // Details saved before crew and vote counts were kept get looked up.
+  await a.page.waitForFunction(async () => (await import('/js/db.js')).getMovie('5').votes !== undefined, null, { timeout: 8000 });
+  // The partner's year has its own slides, or says there is nothing yet.
+  await go(a.page, `#/wrapped/${YEAR}?who=partner`);
+  assert(/Anne/.test(await text(a.page)), "the partner's Wrapped opens");
   noErrors(a.errors, 'wrapped');
+  await a.close();
+});
+
+await test('year numbers: highs and lows, highest rated, hours of the day, reactions and milestones', async () => {
+  const Y = '2025';
+  const film = (id, o) => ({ id, title: `F${id}`, year: '2000', releaseDate: '2000-01-01', runtime: 100, genres: ['Drama'], cast: [], directors: [], countries: ['US'], originalLanguage: 'en', tmdbRating: 7, votes: 500, crew: { camera: [], music: [], editing: [] }, fetchedAt: '2025-01-01T00:00:00Z', ...o });
+  const movies = {
+    1: film(1, { runtime: 200 }), 2: film(2, { runtime: 60 }), 3: film(3, { year: '1950', releaseDate: '1950-01-01' }), 4: film(4, { votes: 90000 }),
+    5: film(5, { votes: 2 }), 6: film(6, { tmdbRating: 5, genres: ['Horror'] }), 7: film(7, { genres: ['Horror'] }), 8: film(8, { genres: ['Horror'], crew: { camera: [], music: [{ id: 9, name: 'Tune Smith' }], editing: [] } }),
+  };
+  const library = Object.fromEntries(Object.keys(movies).map((k) => [k, { seen: false, rating: k >= 6 ? 4.5 : k <= 3 ? 3 : null, watchlist: false }]));
+  const watches = Object.keys(movies).map((k, i) => ({ id: `y${k}`, movieId: k, date: `2025-01-0${i + 1}`, rating: null, note: '', createdAt: '2025-01-01T00:00:00Z' }));
+  Object.assign(watches[0], { time: '00:30', felt: ['cried'] }); // 200 minutes: 21:10 to 00:30
+  Object.assign(watches[1], { time: '10:00', felt: ['cried', 'laughed'] }); // 60 minutes: 09:00 to 10:00
+  const a = await open({ log: { schemaVersion: 1, movies, library, watches, deletedWatches: {}, lists: {}, goals: {}, collections: {}, couple: {}, duels: {} } });
+  const y = await a.page.evaluate(async (p) => {
+    const v = (await import('/js/year-stats.js')).compute(p);
+    const genres = v.group('genres');
+    return { ex: Object.fromEntries(v.extremes.map((x) => [x.id, x.key])), most: genres.most.map((g) => [g.label, g.titles]), best: genres.best.map((g) => [g.label, g.avg]), music: v.group('music').most[0]?.label, hours: v.clock.hours, late: v.clock.late, felt: v.felt.map((f) => [f.key, f.count]), ms: v.milestones.map((m) => [m.n, m.key]), days: v.days.length, week1: v.weeks[0].minutes, week2: v.weeks[1].minutes, done: v.finished.length };
+  }, Y);
+  assert(JSON.stringify(y.ex) === JSON.stringify({ longest: '1', shortest: '2', oldest: '3', popular: '4', obscure: '5', kinder: '6' }), `highs and lows: ${JSON.stringify(y.ex)}`);
+  assert(y.most[0][0] === 'Drama' && y.most[0][1] === 5 && y.best[0][0] === 'Horror' && y.best[0][1] === 9 && y.best[1][1] === 6, `genres: ${JSON.stringify([y.most, y.best])}`);
+  assert(y.music === 'Tune Smith', 'crew is counted');
+  assert(y.hours[21] === 50 && y.hours[22] === 60 && y.hours[23] === 60 && y.hours[0] === 30 && y.hours[9] === 60 && y.hours.reduce((n, x) => n + x, 0) === 260 && y.late === 1, `hours of the day: ${y.hours}`);
+  assert(JSON.stringify(y.felt) === '[["cried",2],["laughed",1]]', `reactions: ${JSON.stringify(y.felt)}`);
+  assert(JSON.stringify(y.ms) === '[[1,"1"]]' && y.done === 8 && y.days === 365, `milestones: ${JSON.stringify(y.ms)}`);
+  assert(y.week1 === 200 + 60 + 500 && y.week2 === 100, `weeks: ${y.week1}, ${y.week2}`);
+  // The Stats page shows them, and can sort by rating.
+  await go(a.page, `#/stats?p=${Y}`);
+  await a.page.waitForSelector('[data-best="1"]');
+  assert(/Highs and lows/.test(await text(a.page)) && /Week by week/.test(await text(a.page)), 'new sections on Stats');
+  const first = () => a.page.$eval('.two-col .rank-label', (e) => e.textContent.trim());
+  await a.page.click('[data-best="1"]');
+  assert((await a.page.$$eval('.panel', (ps) => ps.find((p) => p.querySelector('h2')?.textContent === 'Genres')?.querySelector('.rank-label')?.textContent.trim())) === 'Horror', `highest rated genre first: ${await first()}`);
+  noErrors(a.errors, 'year numbers');
   await a.close();
 });
 
@@ -1298,12 +1345,13 @@ const press = async (page, sel) => { await page.click(sel); await page.waitForTi
 await test('log it too: a small card on Home, and the form it opens matches theirs apart from the rating', async () => {
   const a = await open({ partner: true });
   // An evening from years ago that they only logged now, with someone else there too.
-  await theyLog(a, [theirWatch('p9', '4', '2016-02-14', { service: 'Netflix', where: 'home', with: ['Sam', 'Ida'] })]);
+  await theyLog(a, [theirWatch('p9', '4', '2016-02-14', { service: 'Netflix', where: 'home', time: '22:15', felt: ['cried'], with: ['Sam', 'Ida'] })]);
   assert(!(await formState(a.page)), 'nothing opens by itself');
   if (process.env.SHOT) await (await a.page.$('#coupleInbox')).screenshot({ path: process.env.SHOT });
   await press(a.page, '[data-log-too]');
   const f = await formState(a.page);
   assert(f.date === '2016-02-14' && f.service === 'Netflix' && f.where === 'home', `filled in: ${JSON.stringify(f)}`);
+  assert(await a.page.inputValue('#modal input[name=time]') === '22:15' && !(await a.page.$('#modal input[name=felt]:checked')), 'their time comes along, their reaction does not');
   assert(f.with.join() === 'Anne,Ida', `with: ${f.with}`);
   assert(/Watched with Anne/.test(f.text) && /Amélie/.test(f.text) && !f.rated && !/their note/.test(f.text), f.text);
   await press(a.page, '#modal #cancel');

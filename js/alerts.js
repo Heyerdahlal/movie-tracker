@@ -112,7 +112,7 @@ export async function refresh({ force = false } = {}) {
           const snap = await tmdb.showDetails(key);
           const old = db.getShow(key);
           // Only save when something changed, so a daily check doesn't touch your synced log.
-          if (changed(old, snap)) db.saveShow(snap);
+          if (changed(old, snap) || old.votes === undefined) db.saveShow(snap);
           checks[key] = Date.now();
           ls.set(checks);
         } catch (e) {
@@ -134,6 +134,8 @@ export async function refresh({ force = false } = {}) {
 export async function fillMovies(limit = 60) {
   const s = db.getState();
   const want = Object.keys(s.library).filter((id) => !db.isTv(id) && (!s.movies[id] || s.movies[id].partial || s.movies[id].collection === undefined || s.movies[id].kw === undefined || s.movies[id].origin === undefined));
+  // Then crew and vote counts, for titles saved before those were kept.
+  want.push(...Object.keys(s.library).filter((id) => !db.isTv(id) && s.movies[id]?.votes === undefined && !want.includes(id)));
   for (const id of want.slice(0, limit)) {
     try { db.saveMovie(await tmdb.details(id)); } catch (e) { if (e.message === 'BAD_KEY' || e.message === 'NO_KEY') break; }
   }
