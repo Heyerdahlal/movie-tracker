@@ -536,22 +536,22 @@ await test('year heatmap colours days and shows what a day held', async () => {
 });
 
 await test('bingo: a personal card each, together squares, and a race to fill it', async () => {
-  const a = await open({ partner: true });
+  const a = await open({ partner: true, now: new Date(2026, 11, 20, 12) }); // a month with a card made the old way
   await a.page.waitForTimeout(800);
   const r = await a.page.evaluate(async () => {
     const b = await import('/js/bingo.js');
     const db = await import('/js/db.js');
     const p = await import('/js/partner.js');
-    const ym = new Date().toISOString().slice(0, 7);
+    const ym = '2026-12';
     const ids = (c) => c.squares.map((x) => x.id).join();
     const mine = b.card(ym, { self: db.getState(), duo: true }), again = b.card(ym, { self: db.getState(), duo: true });
     const hers = b.card(ym, { self: p.log(), duo: true });
     // Habits from the year before: lots of K-drama for one person, reality TV for the other.
     const show = (id, lang, genres) => ({ id, kind: 'tv', title: `S${id}`, originalLanguage: lang, genres, seasons: [{ n: 1, runtime: 60 }] });
-    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2029-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
+    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2025-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
     const him = { movies: { 'tv:1': show(1, 'ko', ['Drama']) }, library: {}, watches: eps('tv:1', 12) };
     const her = { movies: { 'tv:2': show(2, 'en', ['Reality']) }, library: {}, watches: eps('tv:2', 12) };
-    const texts = (st) => b.card('2030-01', { self: st, duo: true }).squares;
+    const texts = (st) => b.card('2026-01', { self: st, duo: true }).squares;
     const hc = texts(him), sc = texts(her);
     // The together squares.
     const T = Object.fromEntries(b.TOGETHER.map((t) => [t.id, t]));
@@ -560,7 +560,7 @@ await test('bingo: a personal card each, together squares, and a race to fill it
     const tog = ['t:with', 't:first'].map((id) => T[id].test(e, { buddy: 'Anne', other }));
     tog.push(T['t:comedy'].test({ ...e, m: { id: 9, genres: ['Comedy'] } }, { buddy: 'Anne' }), T['t:two'].test({ w: { movieId: 'tv:3', eps: '1-2', with: ['Anne'] }, m: {} }, { buddy: 'Anne' }));
     // A card saved with a square that was taken out gets its replacement, not a dead square.
-    const old = b.cardFor('2030-02', { couple: { bingo: { 'card:2030-02': { size: 4, squares: [{ id: 't:list', text: 'old' }, { id: 't:fav', text: 'old' }] } } } }, true).squares.map((x) => x.id).join();
+    const old = b.cardFor('2026-02', { couple: { bingo: { 'card:2026-02': { size: 4, squares: [{ id: 't:list', text: 'old' }, { id: 't:fav', text: 'old' }] } } } }, true).squares.map((x) => x.id).join();
     tog.push(old === 't:two,t:comedy');
     const epTogether = T['t:eps'].test({ w: { movieId: 'tv:3', with: ['Anne'] }, m: {} }, { buddy: 'Anne' }) && !T['t:eps'].test({ w: { movieId: 'tv:3', with: [] }, m: {} }, { buddy: 'Anne' });
     const outings = b.TOGETHER.filter((x) => /cinema/i.test(x.text)).length;
@@ -593,11 +593,11 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   const sp = await a.page.evaluate(async () => {
     const b = await import('/js/bingo.js');
     const show = (id, lang, genres) => ({ id, kind: 'tv', title: `S${id}`, originalLanguage: lang, genres, seasons: [{ n: 1, runtime: 60 }] });
-    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2029-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
+    const eps = (key, n) => Array.from({ length: n }, (_, i) => ({ id: `${key}${i}`, movieId: key, season: 1, eps: String(i + 1), date: `2025-0${1 + (i % 9)}-10`, createdAt: `2029-01-0${1 + (i % 9)}` }));
     const him = { movies: { 'tv:1': show(1, 'ko', ['Drama']) }, library: {}, watches: eps('tv:1', 12) };
     const her = { movies: { 'tv:2': show(2, 'en', ['Reality']) }, library: {}, watches: eps('tv:2', 12) };
     const spots = (st, p) => b.card(p, { self: st, duo: true }).squares.filter((x) => x.kind === 'spot');
-    const hs = spots(him, '2030-01'), rs = spots(her, '2030-01');
+    const hs = spots(him, '2026-01'), rs = spots(her, '2026-01');
     const places = [...b.SQUARES, ...b.TOGETHER].filter((x) => /cinema|friend's place/i.test(x.text)).length;
     return { n: hs.length, year: spots(him, '2026').length, k: hs.filter((x) => x.id.startsWith('k:')).length, r: rs.filter((x) => x.id.startsWith('r:')).length, herK: rs.some((x) => x.id.startsWith('k:')), places };
   });
@@ -624,6 +624,63 @@ await test('bingo: a personal card each, together squares, and a race to fill it
   await a.page.waitForTimeout(300);
   assert(Number((await text(a.page)).match(/(\d+) of 16/)[1]) === before, 'undo removes the hand tick');
   noErrors(a.errors, 'bingo');
+  await a.close();
+});
+
+await test('bingo: from January 2027 the monthly card is made from what each person really watches', async () => {
+  const a = await open({ partner: true, now: new Date(2027, 0, 3, 12) });
+  await a.page.waitForTimeout(500);
+  const r = await a.page.evaluate(async () => {
+    const b = await import('/js/bingo.js'), M = await import('/js/bingo-month.js');
+    const day = (n) => { const d = new Date(2026, 11, 31, 12); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const log = () => ({ movies: {}, library: {}, watches: [], couple: {} });
+    const film = (st, id, n, genres, extra = {}, w = {}) => { st.movies[id] = { id, title: `F${id}`, year: '2015', genres, originalLanguage: 'en', runtime: 110, cast: [{ id: 5, name: 'Actor' }], ...extra }; st.watches.push({ id: `f${id}`, movieId: id, date: day(n), createdAt: day(n), ...w }); };
+    const show = (st, id, genres, lang, every, w = {}, until = 90) => { st.movies[`tv:${id}`] = { id, kind: 'tv', title: `S${id}`, year: '2022', genres, originalLanguage: lang }; for (let n = 0, k = 1; n < until; n += every, k++) st.watches.push({ id: `s${id}-${k}`, movieId: `tv:${id}`, kind: 'tv', season: 1, eps: String(k), date: day(n), createdAt: day(n), ...w }); };
+    // He: crime shows and K-drama most days, a thriller or comedy a week, one old horror film.
+    const him = log();
+    show(him, 1, ['Crime', 'Drama'], 'en', 2, { service: 'Netflix', with: ['Anne'] }); show(him, 2, ['Drama', 'Comedy'], 'ko', 3, { service: 'Viki' }); show(him, 3, ['Animation'], 'ja', 5);
+    for (let i = 0; i < 12; i++) film(him, String(100 + i), i * 7 + 1, i % 2 ? ['Thriller'] : ['Comedy', 'Romance'], { year: String(1988 + i * 3) }, { service: 'Netflix' });
+    film(him, '200', 40, ['Horror'], { year: '1962', originalLanguage: 'it' });
+    // She: only reality TV, and nothing together.
+    const her = log(); show(her, 9, ['Reality'], 'en', 2); show(her, 8, ['Reality', 'Comedy'], 'en', 4);
+    // Three weeks of diary, but a long list of films marked as seen.
+    const fresh = log();
+    for (let i = 0; i < 40; i++) { fresh.movies[`9${i}`] = { id: `9${i}`, title: 'x', year: '2005', genres: i < 37 ? ['Action'] : ['Western'], originalLanguage: 'en' }; fresh.library[`9${i}`] = { seen: true }; }
+    for (let i = 0; i < 6; i++) film(fresh, String(300 + i), i * 3 + 1, ['Drama'], { year: '2021' });
+    const card = (st, p = '2027-01', duo = true) => b.card(p, { self: st, duo, buddy: 'Anne' });
+    const view = (c) => c.squares.map((x) => `${x.kind}|${x.id}|${x.text}`);
+    const pers = [him, her, fresh, log()].map((st) => ['2027-01', '2027-02', '2027-03'].map((p) => view(card(st, p))));
+    // A card made the old way by a phone that hadn't updated: what is ticked stays, the rest is new.
+    const late = structuredClone(him);
+    late.couple.bingo = { 'card:2027-01': { size: 4, squares: ['s:rain', 'nordic', 's:airport', 'horror', 'p:person:77'].map((id) => ({ id, text: id })) }, '2027-01|s:rain': { key: '', date: '2027-01-02' } };
+    film(late, '400', -2, ['Horror']);
+    const ld = view(b.cardFor('2027-01', late, true, null, 'Anne'));
+    const more = M.countSquare('m:on:2:t:with', () => b.TOGETHER[0]), we = (d, w) => ({ w: { movieId: '1', date: d, with: w } });
+    const m = M.countSquare('m:days:2'), e = (d) => ({ w: { movieId: '1', date: d } });
+    return { pers, ld, solo: card(him, '2027-01', false).squares.filter((x) => x.kind === 'together').length, count: [m.all([e('2027-01-01'), e('2027-01-01')]), m.all([e('2027-01-01'), e('2027-01-04')]).w.date, more.count([we('2027-01-01', ['Anne']), we('2027-01-02', []), we('2027-01-03', ['Anne'])], { buddy: 'Anne' })] };
+  });
+  if (process.env.SHOW) console.log(JSON.stringify(r, null, 1));
+  const [him, her, fresh, none] = r.pers.map((cs) => cs.flat());
+  const n = (list, re) => list.filter((x) => re.test(x)).length;
+  assert(r.pers.flat().every((c) => c.length === 16 && new Set(c.map((x) => x.split('|')[1])).size === 16 && new Set(c.map((x) => x.split('|')[2])).size === 16), 'always 16 different squares');
+  // Nothing he hardly ever watches, no person to track down, and only common things to spot.
+  assert(!n(him, /Horror|classic|lang:it|nordic|Reality|r:|person/), him.join('\n'));
+  assert(n(him, /tvg:Crime|tvlang:ko/) && n(him, /m:days/) === 3 && !n(him, /^any/), him.join('\n'));
+  assert(!n([...him, ...her, ...fresh, ...none], /s:(rain|airport|shake|montage|wedding|fakedeath|countdown|twins)/), 'rare scenes are left out');
+  assert(r.pers.flat().every((c) => n(c, /^spot/) === 3), 'three to spot');
+  assert(n(him, /^together/) === 9 && n(her, /^together/) === 3 && r.solo === 0, 'together squares follow how often they watch together');
+  assert(n(her, /tvg:Reality/) && n(her, /r:/) && !n(her, /\|(k|a):|\|p:g:|film/i), her.join('\n'));
+  assert(n(fresh, /g:Action/) && !n(fresh, /Western/), fresh.join('\n'));
+  assert(r.ld.length === 16 && n(r.ld, /s:rain|\|horror\|/) === 2 && !n(r.ld, /s:airport|nordic|person/), r.ld.join('\n'));
+  assert(r.count[0] === null && r.count[1] === '2027-01-04' && r.count[2] === 2, JSON.stringify(r.count));
+  await go(a.page, '#/bingo');
+  assert(await a.page.locator('.bingo-4 .bsq').count() === 16 && /made from your diary/.test(await text(a.page)), 'the card opens');
+  await a.page.locator('.bsq:has(.bkind[title^="Spot"])').first().click();
+  assert(/Films and episodes both count/.test(await a.page.innerText('.bingo-detail')), 'says why a square is there');
+  const same = await a.page.evaluate(async () => { const b = await import('/js/bingo.js'), db = await import('/js/db.js'); const s = db.getCouple('bingo')['card:2027-01'], c = b.cardFor('2027-01', db.getState(), true); return s.v === 2 && s.squares.every((q, i) => q.id === c.squares[i].id && q.kind === c.squares[i].kind && (c.squares[i].hand || c.squares[i].test || c.squares[i].all)); });
+  assert(same, 'saved and rebuilt the same');
+  noErrors(a.errors, 'monthly bingo');
+  if (process.env.SHOT) await a.page.screenshot({ path: process.env.SHOT });
   await a.close();
 });
 
