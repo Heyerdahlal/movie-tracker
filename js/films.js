@@ -5,7 +5,6 @@
 // or asks for them. Picking it adds a Rate button under each poster.
 
 import * as db from './db.js';
-import * as match from './match.js';
 import { modal, esc, stars, bindStars, fmtScore, toast } from './ui.js';
 
 export const SORTS = { recent: 'Recently added', title: 'Title', rating: 'Your rating', year: 'Release year' };
@@ -37,12 +36,10 @@ const mine = (tv) => (tv ? db.showIds() : db.watchedIds());
 // Those that pass the filters, in order.
 export function pick(f, tv = false) {
   const s = db.getState();
-  // Latest logged time per film, and films with a secret rating waiting for the
-  // partner (those are rated). Worked out once: a long diary made this slow.
-  const lastAt = new Map(), secret = new Set();
+  // Latest logged time per film. Worked out once: a long diary made this slow.
+  const lastAt = new Map();
   for (const w of s.watches) {
     if ((w.createdAt || '') > (lastAt.get(w.movieId) || '')) lastAt.set(w.movieId, w.createdAt);
-    if (f.rating === 'none' && match.waitingRating(w)) secret.add(w.movieId);
   }
   const want = fold(f.q);
   const ids = [...mine(tv)].filter((id) => {
@@ -51,7 +48,7 @@ export function pick(f, tv = false) {
     if (f.genre && !(m.genres || []).includes(f.genre)) return false;
     if (f.decade && decadeOf(m) !== f.decade) return false;
     const r = s.library[id]?.rating;
-    if (f.rating === 'none') return !r && !secret.has(id);
+    if (f.rating === 'none') return !r;
     return !f.rating || inBand(db.score(r), f.rating);
   });
   const title = (id) => (s.movies[id]?.title || '').toLowerCase();

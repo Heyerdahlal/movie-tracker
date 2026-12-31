@@ -78,12 +78,12 @@ function route() {
 db.onChange(() => current?.refresh?.());
 window.addEventListener('hashchange', route);
 
-// The rating on one of your diary entries, or your secret one while it waits.
+// The rating on one of your diary entries, marked while your partner can't see it.
 function watchStars(w) {
-  const secret = match.waitingRating(w);
-  if (secret) return `<span class="tag" title="Secret until ${esc(partner.name())} rates it too">🤫 ${fmtScore(db.score(secret))}/10</span>`;
   const r = db.watchRating(w);
-  return r ? stars(db.score(r), { size: 'sm' }) : '';
+  if (!r) return '';
+  const hidden = match.isWaiting(w) ? ` <span class="small" title="Hidden from ${esc(partner.name())} until ${esc(partner.name())} rates it too">🤫</span>` : '';
+  return stars(db.score(r), { size: 'sm' }) + hidden;
 }
 
 // ---- Home ------------------------------------------------------------------
@@ -694,14 +694,14 @@ function openLog(m, existing = null, from = null) {
       else if (from) db.saveMovieLite(m);
       const before = db.captureEntry(id);
       const extra = ctx.read(form);
-      // Watched with your partner: the rating stays secret until they rate too.
+      // Watched with your partner: they can't see the rating until they rate too.
       const secret = rating && match.secretFor(extra.with, id);
-      const w = db.addWatch({ movieId: id, date, rating: secret ? null : db.toStored(rating), note: fd.get('note'), ...extra });
+      const w = db.addWatch({ movieId: id, date, rating: db.toStored(rating), note: fd.get('note'), ...extra });
       if (secret) match.setSecret(id, date, db.toStored(rating));
       const unanswer = from?.saved(w);
       const c = db.counts();
       const undo = () => { unanswer?.(); db.deleteWatch(w.id); db.restoreEntry(id, before); if (secret) match.clearSecret(id, date); };
-      toast(`${priorWatched ? `Rewatch logged · ${plural(c.thisYear, 'film')} in ${c.year}` : `Logged · ${plural(c.moviesSeen, 'movie')} seen`}${secret ? ' · rating kept secret' : ''}${navigator.onLine ? '' : ' · saved offline'}`, undo);
+      toast(`${priorWatched ? `Rewatch logged · ${plural(c.thisYear, 'film')} in ${c.year}` : `Logged · ${plural(c.moviesSeen, 'movie')} seen`}${secret ? ` · rating hidden from ${partner.name()}` : ''}${navigator.onLine ? '' : ' · saved offline'}`, undo);
     }
     modal.close();
   });

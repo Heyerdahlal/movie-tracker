@@ -38,7 +38,14 @@ const listeners = new Set();
 export const get = () => sync.getPartner();
 export const isOn = () => !!get();
 export const name = () => get()?.name || 'Partner';
-export const log = () => data;
+// Their log without the ratings they are keeping secret from you for now. The
+// rest of the app must read it from here, never from data.
+let seen = null;
+export function log() {
+  if (!data) return data;
+  if (seen?.data !== data || seen.v !== version) seen = { data, v: version, out: match.masked(data) };
+  return seen.out;
+}
 export const lastRead = () => fetchedAt;
 export const error = () => problem;
 // The name the other person uses for you (what they tick under "With" when you
@@ -144,7 +151,7 @@ export function both() {
   const mine = db.getState();
   if (memo && memo.mine === mine && memo.theirs === data && memo.v === version) return memo.out;
   const me = summarize(mine);
-  const them = summarize(data);
+  const them = summarize(log());
   const together = mine.watches.filter((w) => (w.with || []).some((n) => sameName(n, name()))).length;
   memo = { mine, theirs: data, v: version, out: { me, them, together } };
   return memo.out;
@@ -153,36 +160,36 @@ let version = 0;
 db.onChange(() => { version++; });
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
-export const snap = (key) => data?.movies?.[key] || db.getState().movies[key] || null;
+export const snap = (key) => log()?.movies?.[key] || db.getState().movies[key] || null;
 
 // "Seen · 8/10 · 2 viewings" for one title, for the movie and show pages.
 export function titlePanel(key) {
   if (!isOn()) return '';
   key = String(key);
-  if (!data) return `<section class="panel partner-line" id="partnerLine"><span class="who">${esc(name())}</span> <span class="muted small">${problem ? esc(problem) : 'Loading…'}</span></section>`;
+  if (!log()) return `<section class="panel partner-line" id="partnerLine"><span class="who">${esc(name())}</span> <span class="muted small">${problem ? esc(problem) : 'Loading…'}</span></section>`;
   const { them } = both();
-  const e = data.library?.[key] || {};
+  const e = log().library?.[key] || {};
   const parts = [];
   if (db.isTv(key)) {
     const p = them.shows.get(key);
     if (p) parts.push(p.finished ? 'Finished' : p.lastSeen ? `Up to ${epLabel(p.lastSeen.season, String(p.lastSeen.episode))}` : 'Started', plural(p.episodesSeen, 'episode'));
   } else if (them.seen.has(key)) {
-    const n = data.watches.filter((w) => w.movieId === key).length + (e.seen ? 1 : 0);
+    const n = log().watches.filter((w) => w.movieId === key).length + (e.seen ? 1 : 0);
     parts.push(n > 1 ? `Seen ${n}×` : 'Seen');
   }
   if (e.rating) parts.push(stars(db.score(e.rating), { size: 'sm' }));
   if (e.fav) parts.push('<span class="tag fav">♥ Favourite</span>');
   if (e.watchlist) parts.push('<span class="tag wl">On watchlist</span>');
-  const last = data.watches.filter((w) => w.movieId === key).sort(db.byDateDesc)[0];
+  const last = log().watches.filter((w) => w.movieId === key).sort(db.byDateDesc)[0];
   if (last) parts.push(`<span class="muted">last ${fmtDate(last.date)}</span>`);
-  return `<section class="panel partner-line" id="partnerLine"><a class="who" href="#/together">${esc(name())}</a> ${parts.length ? parts.join(' <span class="dot">·</span> ') : `<span class="muted">hasn't seen this</span>`}${couple.titleExtra(key)}${match.titleSecret(key)}</section>`;
+  return `<section class="panel partner-line" id="partnerLine"><a class="who" href="#/together">${esc(name())}</a> ${parts.length ? parts.join(' <span class="dot">·</span> ') : `<span class="muted">hasn't seen this</span>`}${couple.titleExtra(key)}</section>`;
 }
 
 // One line for the Home quick links.
 export function homeLink() {
   if (!isOn()) return '';
   let line = 'See what they have seen';
-  if (data) {
+  if (log()) {
     const { me, them } = both();
     const shared = me.watchlist.filter((k) => them.wlSet.has(k)).length;
     const inbox = couple.inboxCount();
@@ -239,7 +246,7 @@ export function togetherView(view, tab, params) {
     }
     const tabs = `<div class="tabs" role="tablist">${Object.entries(TABS).map(([k, v]) => `<a role="tab" href="#/together/${k}" class="${k === tab ? 'sel' : ''}" aria-selected="${k === tab}">${v}</a>`).join('')}</div>`;
     const status = problem ? `<div class="banner">Couldn't update ${who}'s log: ${esc(problem)}${data ? ' Showing the last copy.' : ''}</div>` : '';
-    if (!data) {
+    if (!log()) {
       app.innerHTML = `<h1>You &amp; ${who}</h1>${status}<p class="muted center">${problem ? '' : 'Loading…'}</p>`;
       return;
     }
@@ -274,7 +281,7 @@ export function togetherView(view, tab, params) {
         ${shared.length ? `<section><div class="section-head"><h2>You both want to watch</h2><a href="#/together/watchlist?f=both">All</a></div>${row(shared.slice(0, 20))}</section>` : ''}
         ${them.favs.length ? `<section><div class="section-head"><h2>${bothFav.length ? 'You both love' : `${who}'s favourites`}</h2><a href="#/together/favs${bothFav.length ? '?f=both' : ''}">All</a></div>${row((bothFav.length ? bothFav : them.favs).slice(0, 20))}</section>` : ''}
         ${them.watchlist.length ? `<section><div class="section-head"><h2>${who}'s watchlist</h2><a href="#/together/watchlist">All ${them.watchlist.length}</a></div>${row(them.watchlist.slice(0, 20))}</section>` : ''}
-        ${data.watches.length ? `<section><div class="section-head"><h2>${who}'s latest</h2><a href="#/together/diary">Diary</a></div>${diaryRows(data.watches, 6)}</section>` : ''}
+        ${log().watches.length ? `<section><div class="section-head"><h2>${who}'s latest</h2><a href="#/together/diary">Diary</a></div>${diaryRows(log().watches, 6)}</section>` : ''}
         ${!them.seen.size && !them.watchlist.length ? `<section class="empty-hero"><p>${who}'s log is empty so far. It shows up here as soon as they start logging.</p></section>` : ''}`;
     } else if (tab === 'watchlist') {
       const all = them.watchlist;
@@ -303,7 +310,7 @@ export function togetherView(view, tab, params) {
       extra = (couple.TAB_VIEWS[tab] || match.TAB_VIEWS[tab])(view, params, render);
       body = tab === 'stats' ? match.secretSection() + extra.html : extra.html;
     } else {
-      body = data.watches.length ? diaryRows(data.watches, 300) : `<section class="empty-hero"><p>${who} hasn't logged a dated watch yet.</p></section>`;
+      body = log().watches.length ? diaryRows(log().watches, 300) : `<section class="empty-hero"><p>${who} hasn't logged a dated watch yet.</p></section>`;
     }
     const when = fetchedAt ? new Date(fetchedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
     app.innerHTML = `<h1>You &amp; ${who}</h1>${status}${tabs}${body}

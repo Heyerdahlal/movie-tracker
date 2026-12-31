@@ -7,12 +7,12 @@
 // shows one person's answers to the other, only the matches.
 //
 // Rate in secret: after a film you watched together (a diary entry with their
-// name under With), you each rate it without seeing the other's score. The
-// rating waits in your log under couple.blind["<key>@<date>"] = { key, date,
-// r, at, applied } and is not put on the film until you have both rated. Then
-// the two scores are revealed side by side, and each app copies its own score
-// onto the film and the diary entry (so the other person's log is never
-// written to).
+// name under With), you each rate it without seeing the other's score. Your
+// rating goes on your film and diary entry straight away, so your own screens
+// always show it. A note in your log, couple.blind["<key>@<date>"] = { key,
+// date, r, at, shown, applied }, tells the other app to leave that rating out
+// everywhere (see masked) until they have rated the film too. Then the two
+// scores are revealed side by side.
 
 import * as db from './db.js';
 import * as tmdb from './tmdb.js';
@@ -222,21 +222,42 @@ const anyBlind = (all, key, date) => Object.values(all).find((b) => b && b.key =
 export function secretFor(withNames, key) {
   return partner.isOn() && !db.isTv(key) && (withNames || []).some((n) => sameName(n, partner.name()));
 }
+const nearWatch = (key, date) => db.watchesFor(key).find((x) => days(x.date, date) <= 1);
+
+// Rate a film with the score hidden from your partner until they rate it too.
 export function setSecret(key, date, r) {
-  db.setCouple('blind', `${key}@${date}`, { key, date, r, at: new Date().toISOString() });
+  db.setCouple('blind', `${key}@${date}`, { key, date, r, at: new Date().toISOString(), shown: true });
+  putOnFilm(key, date, r);
   applyReveals();
 }
 export function clearSecret(key, date) { db.setCouple('blind', `${key}@${date}`, { key, date, r: null, at: new Date().toISOString() }); }
 
+function putOnFilm(key, date, r) {
+  const w = nearWatch(key, date);
+  if (w && w.rating !== r) db.updateWatch(w.id, { rating: r });
+  if (db.getEntry(key)?.rating !== r) db.setRating(key, r);
+}
+
 // You gave the film an ordinary rating after the secret one.
 const overtaken = (b) => { const e = db.getEntry(b.key); return !!e?.rating && (e.ratedAt || '') > (b.at || ''); };
 
-// Your own secret rating for a diary entry while it waits for your partner's
-// (stored scale), so your diary doesn't look as if you never rated it.
-export function waitingRating(w) {
-  if (db.isTv(w.movieId)) return null;
+// Is the rating on this diary entry of yours still hidden from your partner?
+export function isWaiting(w) {
+  if (db.isTv(w.movieId)) return false;
   const b = findBlind(myBlind(), w.movieId, w.date);
-  return b && !b.applied && !overtaken(b) ? b.r : null;
+  return !!b && !b.applied;
+}
+
+// Your partner's log as you may see it: without the ratings they gave in secret
+// to films you haven't rated yet. Every screen reads their log through this
+// (partner.log), so a hidden score can't turn up in a list, a diary or a stat.
+export function masked(log) {
+  const hidden = new Set(Object.values(log?.couple?.blind || {})
+    .filter((b) => b?.r && !b.applied && !findBlind(myBlind(), b.key, b.date)).map((b) => String(b.key)));
+  if (!hidden.size) return log;
+  const library = { ...log.library };
+  for (const k of hidden) if (library[k]) library[k] = { ...library[k], rating: null };
+  return { ...log, library, watches: (log.watches || []).map((w) => (hidden.has(String(w.movieId)) && w.rating ? { ...w, rating: null } : w)) };
 }
 
 // Films you watched together in the last 60 days, with where the secret rating stands.
@@ -258,27 +279,30 @@ export function sessions() {
   return out;
 }
 
-// Both have rated: copy your own score onto the film and your diary entry, once.
+// Secret ratings from before they showed on your own screens: put them on the
+// film. Then reveal the ones your partner has rated too, once.
 export function applyReveals() {
+  for (const b of Object.values(myBlind())) {
+    if (!b?.r || b.applied || b.shown) continue;
+    db.setCouple('blind', `${b.key}@${b.date}`, { ...b, shown: true });
+    if (!overtaken(b)) putOnFilm(b.key, b.date, b.r); // else you've rated it since: that one stands
+  }
   if (!theirLog()) return;
   for (const b of Object.values(myBlind())) {
     if (!b?.r || b.applied) continue;
     const t = findBlind(theirBlind(), b.key, b.date);
     if (!t) continue;
-    const w = db.watchesFor(b.key).find((x) => days(x.date, b.date) <= 1 && !x.rating);
-    if (overtaken(b)) { /* you've rated it openly since: that one stands */ }
-    else if (w) db.updateWatch(w.id, { rating: b.r });
-    else db.setRating(b.key, b.r);
     db.setCouple('blind', `${b.key}@${b.date}`, { ...b, applied: true, revealedAt: new Date().toISOString() });
     const m = partner.snap(b.key) || { title: 'that film' };
-    toast(`Revealed: ${m.title} · you ${fmtScore(db.score(b.r))}, ${partner.name()} ${fmtScore(db.score(t.r))}`);
+    const [mine, theirs] = revealedScores({ key: b.key, mine: b, theirs: t });
+    toast(`Revealed: ${m.title} · you ${fmtScore(mine)}, ${partner.name()} ${fmtScore(theirs)}`);
   }
 }
 
 // Both scores once revealed: the current ratings, so a later change shows here too.
 const revealedScores = (x) => [
-  (x.mine.applied && db.getEntry(x.key)?.rating) || x.mine.r,
-  (x.theirs.applied && theirLog()?.library?.[x.key]?.rating) || x.theirs.r,
+  ((x.mine.applied || x.mine.shown) && db.getEntry(x.key)?.rating) || x.mine.r,
+  ((x.theirs.applied || x.theirs.shown) && theirLog()?.library?.[x.key]?.rating) || x.theirs.r,
 ].map(db.score);
 
 const verdict = (a, b) => { const d = Math.abs(a - b); return d === 0 ? 'Exactly the same!' : d <= 1 ? 'Nearly the same' : d <= 2.5 ? `${fmtScore(d)} points apart` : `${fmtScore(d)} points apart. Discuss!`; };
@@ -304,8 +328,13 @@ export function openSecret(key, date) {
     e.preventDefault();
     if (!r) return;
     modal.close();
+    const before = db.captureEntry(key), w = nearWatch(key, date), had = w?.rating || null;
     setSecret(key, date, db.toStored(r));
-    if (!theirs) toast(`Saved in secret. You'll both see the scores when ${partner.name()} rates.`, () => clearSecret(key, date));
+    if (!theirs) toast(`Saved. Hidden from ${partner.name()} until ${partner.name()} rates it too.`, () => {
+      clearSecret(key, date);
+      if (w) db.updateWatch(w.id, { rating: had });
+      db.restoreEntry(key, before);
+    });
   });
   modal.showModal();
 }
@@ -336,7 +365,7 @@ function cards({ home = false } = {}) {
       rows.push(`<li class="alert-card">${thumb}<span class="alert-what">${x.theirs ? `${name} rated it in secret. Your turn!` : 'Rate it in secret'}</span><span class="muted small">Watched together ${fmtDate(x.date)}</span></span></a>
         <span class="alert-actions"><button type="button" class="chip plus" data-secret-rate="${esc(x.key)}" data-date="${esc(x.date)}">Rate</button><button type="button" class="link small" data-secret-skip="${esc(x.key)}" data-date="${esc(x.date)}">Skip</button></span></li>`);
     } else if (x.state === 'waiting' && !home) {
-      rows.push(`<li class="alert-card">${thumb}<span class="alert-what">🤫 You rated it. Waiting for ${name}.</span><span class="muted small">Watched together ${fmtDate(x.date)}</span></span></a></li>`);
+      rows.push(`<li class="alert-card">${thumb}<span class="alert-what">🤫 You rated it ${fmtScore(revealedScores({ key: x.key, mine: x.mine, theirs: {} })[0])}/10. Waiting for ${name}.</span><span class="muted small">Watched together ${fmtDate(x.date)}</span></span></a></li>`);
     }
   }
   return rows;
@@ -365,7 +394,7 @@ export function secretSection() {
 // On the log form: say that the rating will be secret when their name is ticked.
 export function secretHint() {
   if (!partner.isOn()) return '';
-  return `<p class="secret-hint small" hidden>🤫 Watching with ${who()}: your rating stays secret until ${who()} rates it too. Then you both see the two scores.</p>`;
+  return `<p class="secret-hint small" hidden>🤫 Watching with ${who()}: your rating shows in your own log, but stays hidden from ${who()} until ${who()} rates it too.</p>`;
 }
 export function bindSecretHint(form) {
   const hint = form.querySelector('.secret-hint');
@@ -379,10 +408,9 @@ export function bindSecretHint(form) {
   check();
 }
 
-// On a film's page: your secret rating while it waits.
+// On a film's page: say that your partner can't see your rating yet.
 export function titleSecret(key) {
-  const w = db.watchesFor(key).find(waitingRating);
-  return w ? `<p class="small">🤫 You rated this ${fmtScore(db.score(waitingRating(w)))}/10 in secret. It becomes your rating here when ${who()} has rated it too.</p>` : '';
+  return db.watchesFor(key).some(isWaiting) ? `<p class="small">🤫 Your rating is hidden from ${who()} until ${who()} rates it too.</p>` : '';
 }
 
 document.addEventListener('click', (e) => {

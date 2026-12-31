@@ -227,8 +227,9 @@ offers to log the same entry in one tap.
   their own; only titles you both said yes to show up as matches. Answers are
   never shown to the other person.
 - **Rate in secret**: after a film logged with the other's name under "With",
-  each rating waits in your own log (`couple.blind`) and is put on the film
-  only once you have both rated. Then both scores are revealed side by side.
+  your rating shows on your own screens at once, but the other person's app
+  leaves it out everywhere (`couple.blind`, `match.masked`) until they have
+  rated the film too. Then both scores are revealed side by side.
 
 ## Everyday shortcuts
 
