@@ -1478,31 +1478,64 @@ await test('ratings: the latest rating wins between devices, and an episode rati
   await a.close();
 });
 
-await test('ratings: a secret rating shows as waiting in your diary, and a newer open one is not overwritten', async () => {
-  const a = await open({ partner: true, hash: '#/diary' });
+await test('ratings: your secret rating shows on your own screens, and an older waiting one is put on the film', async () => {
+  const a = await open({ partner: true, hash: '#/movie/4' });
   await a.page.waitForFunction(async () => !!(await import('/js/partner.js')).log(), null, { timeout: 10000 });
+  // Logged through the form with Anne ticked.
+  await a.page.click('#logBtn');
   await a.page.evaluate(async () => {
+    const f = document.querySelector('dialog .log-form');
+    f.querySelector('input[name=withNew]') ? (f.querySelector('input[name=withNew]').value = 'Anne') : (f.querySelector('input[name=with][value=Anne]').checked = true);
+  });
+  await a.page.locator('#logStars .star').nth(3).click();
+  await a.page.click('.log-form button[type=submit]');
+  const got = await a.page.evaluate(async () => {
     const db = await import('/js/db.js');
-    const date = new Date().toISOString().slice(0, 10);
-    db.addWatch({ movieId: '4', date, with: ['Anne'] });
-    (await import('/js/match.js')).setSecret('4', date, 4);
+    return { film: db.getEntry('4').rating, diary: db.watchesFor('4')[0].rating, blind: Object.values(db.getCouple('blind'))[0] };
   });
+  assert(got.film && got.film === got.diary && got.blind?.r === got.film && got.blind.shown && !got.blind.applied, JSON.stringify(got));
   await a.page.waitForTimeout(200);
-  assert(/🤫 8\/10/.test(await filmLine(a.page, 'Amélie')), `diary: ${await filmLine(a.page, 'Amélie')}`);
-  await go(a.page, '#/movie/4');
-  await a.page.waitForSelector('#status .star');
-  assert(/rated this 8\/10 in secret/.test(await text(a.page)), 'the film page says so too');
-  const r = await a.page.evaluate(async () => {
-    const db = await import('/js/db.js'), partner = await import('/js/partner.js'), match = await import('/js/match.js');
-    await new Promise((ok) => setTimeout(ok, 20));
-    db.setRating('4', 3);
+  assert(/hidden from Anne/.test(await text(a.page)), 'the film page says Anne cannot see it');
+  await go(a.page, '#/diary');
+  const line = await a.page.evaluate(() => { const r = [...document.querySelectorAll('.diary-row')].find((e) => /Amélie/.test(e.innerText)); return { stars: /★\s*\d/.test(r.innerText), text: r.innerText }; });
+  assert(line.stars && /🤫/.test(line.text), JSON.stringify(line));
+  // The way it was stored before: only in the note, not on the film.
+  const old = await a.page.evaluate(async () => {
+    const db = await import('/js/db.js'), match = await import('/js/match.js');
     const date = new Date().toISOString().slice(0, 10);
-    partner.log().couple = { blind: { x: { key: '4', date, r: 5, at: new Date().toISOString() } } };
+    const w = db.addWatch({ movieId: '900', date, with: ['Anne'] });
+    db.setCouple('blind', `900@${date}`, { key: '900', date, r: 4, at: new Date().toISOString() });
     match.applyReveals();
-    return { rating: db.getEntry('4').rating, applied: Object.values(db.getCouple('blind'))[0].applied };
+    const first = db.getEntry('900').rating;
+    db.setRating('900', 3); // changed your mind while it is hidden
+    (await import('/js/partner.js')).log().couple = { blind: { x: { key: '900', date, r: 5, at: new Date().toISOString() } } };
+    match.applyReveals();
+    return { first, diary: db.watchesFor('900').find((x) => x.id === w.id).rating, now: db.getEntry('900').rating, applied: db.getCouple('blind')[`900@${date}`].applied };
   });
-  assert(r.rating === 3 && r.applied, JSON.stringify(r));
+  assert(old.first === 4 && old.diary === 4 && old.now === 3 && old.applied, JSON.stringify(old));
   noErrors(a.errors, 'secret rating');
+  await a.close();
+});
+
+await test('ratings: a partner\'s secret rating is hidden everywhere until you have rated the film', async () => {
+  const a = await open({ partner: true });
+  await a.page.waitForFunction(async () => !!(await import('/js/partner.js')).log(), null, { timeout: 10000 });
+  const out = await a.page.evaluate(async () => {
+    const db = await import('/js/db.js'), partner = await import('/js/partner.js'), match = await import('/js/match.js');
+    const date = new Date().toISOString().slice(0, 10);
+    const raw = partner.log();
+    raw.library['4'] = { ...raw.library['4'], rating: 4.5, ratedAt: new Date().toISOString() };
+    raw.watches.push({ id: 'p9', movieId: '4', date, rating: 4.5, with: ['Me'], createdAt: date, updatedAt: date });
+    raw.couple = { blind: { x: { key: '4', date, r: 4.5, at: new Date().toISOString(), shown: true } } };
+    const see = () => { const l = partner.log(); return [l.library['4'].rating, db.watchRating(l.watches.find((w) => w.id === 'p9'), l), partner.both().them.rating('4'), /★/.test(partner.titlePanel('4'))]; };
+    db.addWatch({ movieId: '4', date, with: ['Anne'] });
+    const before = see();
+    match.setSecret('4', date, 3);
+    return { before, after: see(), mine: db.getEntry('4').rating };
+  });
+  assert(JSON.stringify(out.before) === '[null,null,null,false]', JSON.stringify(out));
+  assert(JSON.stringify(out.after) === '[4.5,4.5,4.5,true]' && out.mine === 3, JSON.stringify(out));
+  noErrors(a.errors, 'hidden partner rating');
   await a.close();
 });
 
