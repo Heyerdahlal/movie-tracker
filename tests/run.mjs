@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { sampleLog, partnerLog, tasteLog, tmdbAnswer, FakeGitHub, ymd, TODAY } from './fixtures.mjs';
+import { sampleLog, partnerLog, tasteLog, tmdbAnswer, FakeGitHub, ymd, TODAY, AHEAD } from './fixtures.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -95,6 +95,10 @@ async function open({ log = sampleLog(), cloud = true, partner = false, hash = '
     localStorage.setItem('syncRepo', me);
     if (withPartner) { localStorage.setItem('partner', JSON.stringify({ name: 'Anne', repo: her, token: 'read-code' })); localStorage.setItem('partnerAt', '2026-01-01T00:00:00.000Z'); }
   }, { me: ME, her: HER, withPartner: partner });
+  if (AHEAD && !now) await context.addInitScript((ms) => {
+    const Real = Date;
+    window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + ms); } static now() { return Real.now() + ms; } };
+  }, AHEAD);
   const page = await context.newPage();
   if (now) await page.clock.setFixedTime(now);
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -698,6 +702,7 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
 
   // Just after midnight: the new board, with the old one under "Last year".
   const log = sampleLog();
+  log.watches = log.watches.filter((w) => w.date < '2027'); // on this clock nothing is watched in 2027 yet, whatever day the checks run
   log.couple = { bingo: { 'card:2026': { size: 5, squares: Array.from({ length: 25 }, (_, i) => (i === 12 ? { id: 'free', text: 'Free square' } : { id: 'horror', text: 'A horror film' })), updatedAt: new Date().toISOString() } } };
   const a = await open({ partner: true, log, now: new Date(2027, 0, 1, 0, 5) });
   await a.page.waitForTimeout(500);
@@ -757,7 +762,7 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
   });
   assert(!r.same.length && !r.sameBare.length, `squares on both boards: ${r.same} ${r.sameBare}`);
   assert(r.n.every((n) => n === 100) && r.alone === 100 && r.late === 100 && r.ids && r.saved, JSON.stringify(r));
-  assert(['together', 'spot', 'country', 'director', 'big'].every((g) => r.kinds[0][g] >= 7 && r.kinds[1][g] >= 7), JSON.stringify(r.kinds));
+  assert(['together', 'spot', 'director', 'big'].every((g) => r.kinds[0][g] >= 7 && r.kinds[1][g] >= 7), JSON.stringify(r.kinds));
   assert(!r.ratings.length, `against the house rules: ${r.ratings}`);
   assert(r.horror === '2027-01-15' && r.films === 16 && r.run === '2027-01-10', JSON.stringify(r));
   assert(r.seasons === 1 && r.mini === 1 && r.long === 0 && r.withHer === 1 && r.pilots === 0, JSON.stringify(r));
@@ -1762,6 +1767,54 @@ await test('library shows: search and filters, with the sections kept until you 
   await a.close();
 });
 
+await test('bingo: no languages or K-dramas for someone who never watches them, and old boards get only those swapped', async () => {
+  const at = '2026-06-01T10:00:00.000Z';
+  const make = (tag, n, extra) => {
+    const log = { ...sampleLog(), movies: {}, library: {}, watches: [], couple: {} };
+    const add = (key, m, date) => { log.movies[key] = { id: key, title: `T ${key}`, year: '2010', genres: ['Comedy'], originalLanguage: 'en', origin: ['US'], cast: [], directors: [], ...m }; log.library[key] = { seen: true, updatedAt: at }; if (date) log.watches.push({ id: `${tag}${log.watches.length}`, movieId: key, date, createdAt: at, updatedAt: at, ...(key.startsWith('tv') ? { kind: 'tv', season: 1, eps: '1-3' } : {}) }); };
+    for (let i = 0; i < n; i++) add(`${tag}00${i}`, {}, i < 20 ? `2026-10-${String(i + 1).padStart(2, '0')}` : null);
+    extra(add);
+    return log;
+  };
+  const ko = { kind: 'tv', originalLanguage: 'ko', countries: ['KR'], seasons: [] };
+  // Much logged, K-dramas and Spanish films among it, all without a date. And a small log with one K-drama in the diary.
+  const big = make('1', 200, (add) => { for (let i = 0; i < 8; i++) { add(`tv:9${i}`, ko); add(`88${i}`, { originalLanguage: 'es', origin: ['ES'] }); } });
+  const small = make('2', 30, (add) => add('tv:90', ko, '2026-11-01'));
+  const a = await open({ partner: true, log: big, now: new Date(2027, 0, 1, 12) });
+  await a.page.waitForTimeout(500);
+  await a.page.route('https://api.themoviedb.org/**', bingoTmdb([]));
+  const r = await a.page.evaluate(async ({ big, small }) => {
+    const b = await import('/js/bingo.js'), y = await import('/js/bingo-year.js'), db = await import('/js/db.js');
+    const old = (ids) => ({ size: 10, checked: true, squares: ids.map((id) => { const q = y.POOL.find((x) => x.id === id); return { id, text: q.text, need: q.need }; }) });
+    const pool = y.POOL.map((x) => x.id), strange = /^y:(l:|s:k-|c:)/, plain = pool.filter((id) => !/^y:(l|s:[kar]-|c|d|b|w|m)(:|$)/.test(id) && !/^y:(s:[kar]-|k:samurai)/.test(id));
+    // Her board from before: all twelve languages, K-drama things to spot, countries. One of them is already ticked.
+    const bad = ['y:l:hi', 'y:l:fr', 'y:l:es', 'y:l:de', 'y:l:it', 'y:l:sv', 'y:l:da', 'y:l:ja', 'y:l:ko', 'y:l:cn', 'y:l:zh', 'y:s:k-umbrella', 'y:s:k-rooftop', 'y:c:IN', 'y:c:IR'];
+    const hers = { ...small, couple: { bingo: { 'card:2027': old([...bad, ...plain.slice(0, 85)]), '2027|y:s:k-rooftop': { key: '', date: '2027-01-01' } } } };
+    const mine = { ...big, couple: { bingo: { 'card:2027': old(pool.filter((id) => !bad.includes(id) && !plain.slice(0, 85).includes(id) && !/^y:(w|s:k-)/.test(id)).slice(0, 100)) } } };
+    const card = (self, other) => b.card('2027', { self, duo: true, other });
+    const H = card(hers, mine), M = card(mine, { ...hers, couple: { bingo: { ...hers.couple.bingo, 'card:2027': y.pack(H) } } }), N = card({ ...small, couple: {} }, { ...big, couple: {} }), F = card({ ...big, couple: {} }, { ...small, couple: {} });
+    const ids = (c) => c.squares.map((x) => x.id), was = hers.couple.bingo['card:2027'].squares.map((x) => x.id);
+    // And in the app itself: an old board on this phone is put right when it is opened.
+    db.setCouple('bingo', 'card:2027', { size: 10, checked: true, squares: [...old(['y:l:hi', 'y:l:ja', 'y:l:es']).squares, ...old(plain.slice(0, 97)).squares] });
+    return {
+      left: ids(H).filter((id) => strange.test(id) && id !== 'y:c:CA' && !/^y:c:(AU|NZ|IE|ZA)$/.test(id)), moved: was.filter((id, i) => !bad.includes(id) && ids(H)[i] !== id).length,
+      n: [H, M, N, F].map((c) => new Set(ids(c)).size), both: [[H, M], [N, F]].map(([p, q]) => ids(p).filter((id) => ids(q).includes(id)).length),
+      fresh: ids(N).filter((id) => /^y:(l:|s:k-)|lang:/.test(id)), hisK: ids(F).filter((id) => /^y:s:k-|tvlang:ko/.test(id)).length, hisNew: ids(M).filter((id) => /^y:s:k-|tvlang:ko/.test(id)).length, hisL: ids(F).filter((id) => /^y:l:/.test(id)),
+    };
+  }, { big, small });
+  assert(r.left.join() === 'y:s:k-rooftop' && r.moved === 0, `only the ticked one stays, the rest keep their place: ${JSON.stringify(r)}`);
+  assert(r.n.every((n) => n === 100) && r.both.every((n) => n === 0), JSON.stringify(r));
+  assert(!r.fresh.length && r.hisK > 1 && r.hisNew > 0 && r.hisL.every((id) => id === 'y:l:es'), JSON.stringify(r));
+  await go(a.page, '#/bingo?p=2027');
+  await a.page.waitForFunction(async () => (await import('/js/db.js')).getCouple('bingo')['card:2027'].v === 2, null, { timeout: 30000 });
+  await a.page.waitForTimeout(300);
+  const now = await a.page.evaluate(async () => (await import('/js/db.js')).getCouple('bingo')['card:2027'].squares.map((x) => x.id));
+  assert(now.length === 100 && !now.includes('y:l:hi') && !now.includes('y:l:ja') && now[2] === 'y:l:es', now.slice(0, 4).join());
+  assert(/swapped for fairer ones/.test(await a.page.innerText('#toast')) && await a.page.locator('.bingo-10 .bsq').count() === 100, 'says so once');
+  noErrors(a.errors, 'fair boards');
+  await a.close();
+});
+
 await test('bingo: title squares look past the best known films, only when needed', async () => {
   const a = await open();
   let asked = [];
@@ -1811,7 +1864,7 @@ await test('bingo: next year\'s boards can be tested in December without saving 
   await a.page.click('#testBoard');
   await a.page.waitForSelector('.test-report', { timeout: 40000 });
   const t = await a.page.innerText('.test-report');
-  assert(/Your 2027 board: ready\. All 100/.test(t) && /Anne's 2027 board: ready\. All 100/.test(t) && /A film from Iran \(none found, the board wants at least 3/.test(t) && /in Norway/.test(t), t);
+  assert(/Your 2027 board: ready\. All 100/.test(t) && /Anne's 2027 board: ready\. All 100/.test(t) && /found, the board wants at least \d+ to pick from\)/.test(t) && !/A film from Iran/.test(t) && /in Norway/.test(t), t);
   const r = await a.page.evaluate(async () => {
     const b = await import('/js/bingo.js'), db = await import('/js/db.js'), p = await import('/js/partner.js');
     const res = await b.testBoards('2027', p.log());
