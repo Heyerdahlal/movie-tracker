@@ -219,7 +219,8 @@ export const SPOTS = [
   { id: 'r:out', text: 'Someone leaves the show unexpectedly', for: 'reality' },
 ];
 
-// Kinds of viewing found in someone's habits, for the matching spot squares.
+// Kinds of viewing found in someone's habits, for the matching spot squares on
+// cards from before 2027. The yearly board has its own stricter rule.
 function spotKinds(h) {
   const ids = new Set(h.map((x) => x.id));
   const kinds = new Set(['any']);
@@ -239,15 +240,17 @@ function seedOf(state) {
 }
 
 // What the big yearly board needs to know about one person.
-function profile(period, state) {
-  const h = habits(state, period);
-  return { state, seed: seedOf(state), habits: h, kinds: spotKinds(h), saved: savedCard(period, state) };
+// ctx: { buddy, other } as in tally, to see what is done on a board already saved.
+function profile(period, state, ctx = {}) {
+  const h = habits(state, period), saved = savedCard(period, state);
+  return { state, seed: seedOf(state), habits: h, kinds: big.spotKindsOf(state, h.some((x) => x.id === 'p:tvg:Reality')), taste: big.taste(state), saved,
+    done: new Set(big.outdated(saved) ? Object.keys(tally(period, ctx, state, big.unpack(saved)).got) : []) };
 }
 
 // One person's card. kind: 'mine' (from their habits), 'together' or 'any'.
 // other: the partner's log, which the big yearly board uses to share nothing with theirs.
 export function card(period, { self = db.getState(), duo = partner.isOn(), other = null, ok = null, buddy = '' } = {}) {
-  if (big.isBig(period)) return big.build(period, profile(period, self), duo && other ? profile(period, other) : null, { seeded, shuffleWith }, ok);
+  if (big.isBig(period)) return big.build(period, profile(period, self, { buddy: partner.name(), other }), duo && other ? profile(period, other, { buddy: partner.selfName() || '', other: self }) : null, { seeded, shuffleWith }, ok);
   if (month.isHabitMonth(period)) {
     const state = { movies: {}, library: {}, watches: [], ...self };
     const ctx = { buddy, other };
@@ -332,17 +335,21 @@ export function keepCard(period, duo, other = null, buddy = '') {
 
 // Make this person's big yearly board and save it: check which squares can be
 // done with titles they haven't seen (for ♥ squares: neither has), then draw.
-// Needs a connection. onStep(done, total).
+// A board made with earlier rules only gets the squares that break them swapped.
+// Needs a connection. onStep(done, total). Resolves to how many squares were swapped.
 let making = null;
 export function makeBoard(period, other = null, onStep = () => {}) {
   if (making) return making;
   making = (async () => {
     const self = db.getState();
     const mine = find.seenIn(self), both = new Set([...mine, ...find.seenIn(other)]);
-    const list = big.candidates(period, profile(period, self), other ? profile(period, other) : null, { seeded, shuffleWith });
+    const list = big.candidates(period, profile(period, self, { buddy: partner.name(), other }), other ? profile(period, other, { buddy: partner.selfName() || '', other: self }) : null, { seeded, shuffleWith });
     const ok = await find.doable(list, (sq) => (sq.kind === 'together' ? both : mine), onStep);
-    if (savedCard(period, db.getState())) return; // another device got there first
-    db.setCouple('bingo', cardKey(period), big.pack(card(period, { self: db.getState(), duo: !!other, other, ok })));
+    const now = savedCard(period, db.getState());
+    if (now && !big.outdated(now)) return 0; // another device got there first
+    const made = big.pack(card(period, { self: db.getState(), duo: !!other, other, ok }));
+    db.setCouple('bingo', cardKey(period), made);
+    return now ? made.squares.filter((x) => !now.squares.some((y) => y.id === x.id)).length : 0;
   })().finally(() => { making = null; });
   return making;
 }
@@ -573,6 +580,14 @@ export function bingoView(view, _, params) {
       .catch((e) => { failed = e.message === 'NO_KEY' ? 'Add your TMDB token in Settings first.' : "Couldn't reach the film database. Check your connection and try again."; })
       .finally(() => { step = ''; if (!view.dead) render(); });
   };
+  // A board made with earlier rules stays up while its unfair squares are swapped.
+  let fixing = false;
+  const fix = () => {
+    const other = partner.isOn() ? partner.log() : null;
+    if (fixing || (partner.isOn() && !other)) return;
+    fixing = true; // once per visit: without a connection it tries again next time
+    makeBoard(period, other).then((n) => { if (n) toast(`${n} ${n === 1 ? 'square' : 'squares'} swapped for fairer ones. The rest of your board is the same.`); if (!view.dead) render(); }).catch(() => {});
+  };
   const makingPage = () => {
     if (!step && !failed) make();
     const wait = partner.isOn() && !partner.log();
@@ -618,6 +633,7 @@ export function bingoView(view, _, params) {
   const render = () => { draw(); paintTest(); };
   const draw = () => {
     if (big.isBig(period) && !isOver(period, now) && !savedCard(period, db.getState())) { makingPage(); return; }
+    if (big.isBig(period) && !isOver(period, now) && big.outdated(savedCard(period, db.getState()))) fix();
     keep();
     const { me, them } = both(period);
     const pn = partner.isOn() ? partner.name() : '';

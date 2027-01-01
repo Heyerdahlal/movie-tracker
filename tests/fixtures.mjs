@@ -1,7 +1,12 @@
 // Made-up data for the checks: a small log, TMDB answers and a fake GitHub.
 // Nothing here is real. No keys or codes.
 
-export const TODAY = new Date();
+// The sample log is from "the last few days", and some checks look at "this
+// year". In the first weeks of January those days are last year, so the checks
+// then pretend it is later in January (run.mjs moves the app's clock too).
+const now = new Date();
+export const AHEAD = now.getMonth() === 0 && now.getDate() < 20 ? (20 - now.getDate()) * 864e5 : 0;
+export const TODAY = new Date(now.getTime() + AHEAD);
 const pad = (n) => String(n).padStart(2, '0');
 export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const daysAgo = (n) => { const d = new Date(TODAY); d.setDate(d.getDate() - n); return ymd(d); };

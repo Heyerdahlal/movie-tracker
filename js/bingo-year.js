@@ -17,10 +17,15 @@
 // Before a board is saved, every square that names a country, person, genre,
 // theme and so on is checked against that person's log and what can be watched
 // in their region (js/bingo-find.js). One without enough unseen titles is left out.
+//
+// Languages and countries only get on a board when that person has seen
+// something from there (see fits), and a board has at most two stacks of films
+// in one language. A board made before those rules keeps its other squares.
 
 import * as db from './db.js';
 import * as stats from './stats.js';
 import { MOVIE_GENRES, TV_GENRES } from './tmdb.js';
+import { seenIn } from './bingo-find.js';
 
 export const BIG_FROM = 2027;
 export const isBig = (period) => period.length === 4 && Number(period) >= BIG_FROM;
@@ -79,10 +84,23 @@ const ERAS = [
   ['Action', 1970, 1979, 'An action film from the 70s'], ['Action', 1980, 1989, 'An action film from the 80s'],
 ];
 
+// Directors whose films are nearly all in another language than English.
+const SPEAKS = { 'Akira Kurosawa': 'ja', 'Hayao Miyazaki': 'ja', 'Satoshi Kon': 'ja', 'Hirokazu Kore-eda': 'ja', 'Mamoru Hosoda': 'ja', 'Makoto Shinkai': 'ja', 'Bong Joon Ho': 'ko', 'Park Chan-wook': 'ko', 'Wong Kar-Wai': 'cn', 'Joachim Trier': 'no' };
+const ENGLISH = ['AU', 'NZ', 'IE', 'CA', 'ZA'];
+
 // How many films of a genre make a hard square, and what to call them.
 const GENRES = { Comedy: [25, 'comedies'], Horror: [15, 'horror films'], 'Science Fiction': [15, 'sci-fi films'], Thriller: [20, 'thrillers'], Action: [20, 'action films'], Adventure: [15, 'adventure films'], Fantasy: [12, 'fantasy films'], Animation: [15, 'animated films'], Romance: [12, 'romance films'], Crime: [15, 'crime films'], Mystery: [12, 'mystery films'], Family: [12, 'family films'], Documentary: [8, 'documentary films'], War: [6, 'war films'], History: [8, 'history films'], Music: [5, 'music films'], Western: [5, 'westerns'] };
 const DECADES = { 1930: 3, 1940: 4, 1950: 5, 1960: 6, 1970: 8, 1980: 12, 1990: 15, 2000: 15, 2010: 20 };
 const LANGS = { fr: 5, es: 5, de: 4, it: 4, sv: 4, da: 4, no: 6, ja: 8, ko: 8, hi: 3, cn: 4, zh: 4 };
+
+// Two genres at once: [genre, genre, how many, what to call them].
+const MIXES = [
+  ['Romance', 'Comedy', 8, 'romantic comedies'], ['Horror', 'Comedy', 4, 'horror comedies'], ['Action', 'Comedy', 8, 'action comedies'], ['Crime', 'Comedy', 6, 'crime comedies'],
+  ['Family', 'Comedy', 8, 'family comedies'], ['Fantasy', 'Comedy', 5, 'fantasy comedies'], ['Science Fiction', 'Comedy', 4, 'sci-fi comedies'], ['Crime', 'Thriller', 10, 'crime thrillers'],
+  ['Action', 'Thriller', 10, 'action thrillers'], ['Mystery', 'Thriller', 8, 'mystery thrillers'], ['Horror', 'Thriller', 8, 'horror thrillers'], ['Horror', 'Mystery', 5, 'horror mysteries'],
+  ['Science Fiction', 'Action', 8, 'sci-fi action films'], ['Science Fiction', 'Thriller', 5, 'sci-fi thrillers'], ['Science Fiction', 'Adventure', 6, 'sci-fi adventures'], ['Action', 'Adventure', 10, 'action adventures'],
+  ['Fantasy', 'Adventure', 6, 'fantasy adventures'], ['Romance', 'Drama', 8, 'romantic dramas'], ['Crime', 'Drama', 10, 'crime dramas'], ['Animation', 'Adventure', 6, 'animated adventures'],
+];
 
 const THEMES = [
   ['heist', '💰', 3, 'heist films', /heist/, ['heist']], ['vampire', '🧛', 3, 'vampire films', /vampire/, ['vampire']], ['zombie', '🧟', 3, 'zombie films', /zombie/, ['zombie']], ['dino', '🦖', 2, 'dinosaur films', /dinosaur/, ['dinosaur']],
@@ -191,12 +209,13 @@ const TOGETHER = [
 ];
 
 export const POOL = [
-  ...Object.entries(COUNTRIES).map(([cc, name]) => ({ id: `y:c:${cc}`, group: 'country', icon: flag(cc), text: `A film from ${name}`, of: 'film', test: (e) => from(e).includes(cc), find: { q: { origin: cc } } })),
-  ...DIRECTORS.map((n) => ({ id: `y:d:${norm(n)}`, group: 'director', icon: '🎥', text: `2 films directed by ${n}`, of: 'film', test: (e) => (e.m?.directors || []).some((d) => norm(d.name) === norm(n)), need: 2, find: { director: n } })),
+  ...Object.entries(COUNTRIES).map(([cc, name]) => ({ id: `y:c:${cc}`, land: cc, group: 'country', icon: flag(cc), text: `A film from ${name}`, of: 'film', test: (e) => from(e).includes(cc), find: { q: { origin: cc } } })),
+  ...DIRECTORS.map((n) => ({ id: `y:d:${norm(n)}`, speaks: SPEAKS[n], group: 'director', icon: '🎥', text: `2 films directed by ${n}`, of: 'film', test: (e) => (e.m?.directors || []).some((d) => norm(d.name) === norm(n)), need: 2, find: { director: n } })),
   ...ERAS.map(([g, a, b, text]) => ({ id: `y:e:${norm(g)}${a}`, group: 'era', icon: '🎞️', text, of: 'film', test: all(has(g), between(a, b)), find: { q: { genre: idOf(MOVIE_GENRES, g), ...years(a, b) } } })),
   ...Object.entries(GENRES).map(([g, [need, name]]) => ({ id: `y:g:${norm(g)}`, topic: `g:${g}`, group: 'count', icon: '🎭', text: `${need} ${name}`, of: 'film', test: has(g), need, find: { q: { genre: idOf(MOVIE_GENRES, g) } } })),
+  ...MIXES.map(([a, b, need, name]) => ({ id: `y:m:${norm(a)}${norm(b)}`, group: 'count', icon: '🎭', text: `${need} ${name}`, of: 'film', test: all(has(a), has(b)), need, find: { q: { genre: `${idOf(MOVIE_GENRES, a)},${idOf(MOVIE_GENRES, b)}` } } })),
   ...Object.entries(DECADES).map(([d, need]) => ({ id: `y:dec:${d}`, topic: `dec:${d}`, group: 'count', icon: '🕰️', text: `${need} films from the ${d}s`, of: 'film', test: between(Number(d), Number(d) + 9), need, find: { q: years(Number(d), Number(d) + 9) } })),
-  ...Object.entries(LANGS).map(([l, need]) => ({ id: `y:l:${l}`, topic: `lang:${l}`, group: 'count', icon: '💬', text: `${need} films in ${l === 'zh' ? 'Mandarin' : stats.languageName(l === 'cn' ? 'yue' : l)}`, of: 'film', test: (e) => lang(e) === l, need, find: { q: { lang: l } } })),
+  ...Object.entries(LANGS).map(([l, need]) => ({ id: `y:l:${l}`, stack: l, topic: `lang:${l}`, group: 'count', icon: '💬', text: `${need} films in ${l === 'zh' ? 'Mandarin' : stats.languageName(l === 'cn' ? 'yue' : l)}`, of: 'film', test: (e) => lang(e) === l, need, find: { q: { lang: l } } })),
   ...THEMES.map(([id, icon, need, name, re, keywords]) => ({ id: `y:k:${id}`, group: 'theme', icon, text: `${need} ${name}`, of: 'film', test: (e) => (e.m?.kw || []).some((k) => re.test(k)), need, find: { keywords } })),
   ...TITLES.map(([id, icon, text, test, need]) => ({ id: `y:t:${id}`, group: 'title', icon, text, of: 'film', test, need, find: { scan: true } })),
   ...BIG.map((x) => ({ ...x, id: `y:b:${x.id}`, group: 'big' })),
@@ -205,13 +224,68 @@ export const POOL = [
 ].map((x) => ({ need: 1, ...x, need: x.need || 1, kind: x.group === 'spot' ? 'spot' : x.group === 'together' ? 'together' : 'any' }));
 // Only used when so many squares aren't doable that a board would have gaps.
 // They can always be done, and the two boards get different numbers.
-const FILL = Array.from({ length: 140 }, (_, i) => ({ id: `y:f:${i}`, group: 'big', kind: 'any', icon: '🏁', text: `Finish ${6 + i * 3} titles (films or seasons)`, of: 'finish', need: 6 + i * 3 })).filter((x) => x.need !== 150);
+const FILL = Array.from({ length: 180 }, (_, i) => ({ id: `y:f:${i}`, group: 'big', kind: 'any', icon: '🏁', text: `Finish ${6 + i * 3} titles (films or seasons)`, of: 'finish', need: 6 + i * 3 })).filter((x) => x.need !== 150);
 export const isFill = (x) => x.id.startsWith('y:f:');
 const BY_ID = new Map([...POOL, ...FILL].map((x) => [x.id, x]));
 
 export const GROUPS = { mine: 'From what you usually watch', together: 'Together', big: 'Milestones', count: 'Stacks of films', country: 'Around the world', director: 'Directors', era: 'Back in time', theme: 'Themes', title: 'Title hunt', spot: 'Spot it on screen' };
 // Squares of each kind on a board: 100 in all.
 const QUOTA = { mine: 12, together: 7, big: 12, count: 11, country: 10, director: 8, era: 11, theme: 9, title: 10, spot: 10 };
+
+const MAX_STACKS = 2; // stacks of films in one language on a board
+
+// ---- What someone has seen -------------------------------------------------------------
+
+// Languages, countries and kinds of viewing in a whole log, dated or not. The
+// diary alone isn't enough: most of a long log has no date.
+export function taste(state) {
+  const t = { films: new Map(), shows: new Map(), lands: new Set(), filmLands: new Set(), showLands: new Set(), anime: 0, kdrama: 0 };
+  const add = (map, k) => k && map.set(k, (map.get(k) || 0) + 1);
+  for (const key of seenIn(state)) {
+    const m = state?.movies?.[key];
+    if (!m) continue;
+    const l = m.originalLanguage || '', tv = db.isTv(key), genres = m.genres || [];
+    add(tv ? t.shows : t.films, l);
+    // An American film partly made in Hungary doesn't make anyone a fan of Hungarian films.
+    for (const cc of from({ m })) if (l !== 'en' || ENGLISH.includes(cc)) t.lands.add(cc);
+    for (const cc of db.countriesOf(m)) (tv ? t.showLands : t.filmLands).add(cc);
+    if (l === 'ja' && genres.includes('Animation')) t.anime++;
+    if (tv && l === 'ko' && !genres.includes('Reality')) t.kdrama++;
+  }
+  return t;
+}
+const filmsIn = (t, l) => t.films.get(l) || 0, showsIn = (t, l) => t.shows.get(l) || 0;
+// Something someone really watches, not a single K-drama they once tried.
+const regular = (n) => n >= 5;
+
+// Kinds of viewing with their own spot squares. reality: found in the diary.
+export function spotKindsOf(state, reality) {
+  const t = taste(state);
+  return new Set(['any', ...(regular(t.kdrama) ? ['kdrama'] : []), ...(regular(t.anime) ? ['anime'] : []), ...(reality ? ['reality'] : [])]);
+}
+
+// Is this square for someone who has seen this? Nobody is sent to a language
+// or country they have never picked themselves.
+function fits(x, me, them) {
+  const t = me.taste;
+  if (x.stack) return filmsIn(t, x.stack) >= 3;
+  if (x.land) return t.lands.has(x.land) || ENGLISH.includes(x.land);
+  if (x.speaks) return filmsIn(t, x.speaks) + showsIn(t, x.speaks) > 0;
+  if (x.group === 'spot') return !x.for || me.kinds.has(x.for);
+  const [kind, v] = x.group === 'mine' ? split(x.id) : [];
+  if (kind === 'lang') return filmsIn(t, v) >= 3;
+  if (kind === 'tvlang') return regular(showsIn(t, v));
+  switch (x.id) {
+    case 'y:b:countries': return t.filmLands.size >= x.need;
+    case 'y:b:langs': return t.films.size >= x.need;
+    case 'y:b:showlands': return t.showLands.size >= x.need;
+    case 'y:b:showlangs': return t.shows.size >= x.need;
+    case 'y:k:samurai': return filmsIn(t, 'ja') > 0;
+    case 'y:w:countries': return [me, them].every((p) => !p || p.taste.filmLands.size >= x.need);
+    case 'y:w:foreign': return [me, them].every((p) => !p || [...p.taste.films].reduce((n, [l, k]) => n + (l === 'en' ? 0 : k), 0) >= 3);
+    default: return true;
+  }
+}
 
 // ---- Squares from habits --------------------------------------------------------------
 
@@ -235,7 +309,11 @@ const habitSquare = (id, text, need) => ({ id, text, need, group: 'mine', kind: 
 
 // Someone's habits (from bingo.js) as big squares, most watched first. A person
 // needs at least three films in the log to count as a habit.
-function habitSquares(habits, state) {
+function habitSquares({ habits: diary, state, taste: t }) {
+  // The language they watch most shows in counts even if the diary is too new to show it.
+  const top = [...t.shows].filter(([l, n]) => l !== 'en' && regular(n)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+  const topId = `p:tvlang:${top}`;
+  const habits = top ? [diary.find((h) => h.id === topId) || { id: topId, n: 0 }, ...diary.filter((h) => h.id !== topId)] : diary;
   const known = new Map();
   for (const [key, m] of Object.entries(state?.movies || {})) if (!db.isTv(key)) for (const id of new Set(people(m).map((p) => p?.id))) known.set(String(id), (known.get(String(id)) || 0) + 1);
   const total = habits.reduce((n, h) => n + h.n, 0) || 1;
@@ -251,9 +329,11 @@ function habitSquares(habits, state) {
     else if (kind === 'g') { const g = GENRES[v]; if (!g) continue; need = Math.ceil(g[0] * 1.4); text = `${need} ${g[1]}`; }
     else if (kind === 'dec') { need = Math.ceil((DECADES[v] || 20) * 1.4); text = `${need} films from the ${v}s`; }
     else continue;
-    out.push({ ...habitSquare(`y${h.id}`, text, need), share: h.n / total });
+    // A language you both watch goes to whoever has seen most in it, the rest to the larger share.
+    const share = kind === 'lang' ? filmsIn(t, v) : kind === 'tvlang' ? showsIn(t, v) : h.n / total;
+    out.push({ ...habitSquare(`y${h.id}`, text, need), share, first: h.id === topId });
   }
-  return out;
+  return out.filter((x) => fits(x, { taste: t }));
 }
 
 // ---- Building the two boards -------------------------------------------------------------
@@ -273,26 +353,45 @@ function pools(period, me, them, { seeded, shuffleWith }) {
     // Split each kind of spot square on its own, so both get some of theirs.
     half[g] = kinds.flatMap((k) => deal(POOL.filter((x) => x.group === g && (x.for || '') === k)).filter((_, i) => !them || (i % 2 === 0) === first));
   }
-  const mineAll = habitSquares(me.habits, me.state);
-  const theirsAll = them ? habitSquares(them.habits, them.state) : [];
+  for (const g of Object.keys(half)) half[g] = half[g].filter((x) => fits(x, me, them));
+  const mineAll = habitSquares(me);
+  const theirsAll = them ? habitSquares(them) : [];
   return { half, first, mineAll, theirsAll };
+}
+
+// A saved board made before the rules in fits, and what it keeps: every square
+// that follows them, and any that is already done.
+export const outdated = (saved) => !!saved && saved.v !== V;
+function keptOf(p, other) {
+  if (!p?.saved) return [];
+  const squares = unpack(p.saved).squares;
+  if (!outdated(p.saved)) return squares;
+  let stacks = 0;
+  return squares.filter((x) => p.done?.has(x.id) || (fits(x, p, other) && (!x.stack || ++stacks <= MAX_STACKS)));
 }
 
 // The squares to check before making this person's board: their half of the
 // pool and their strongest habits (a few more than fit).
 export function candidates(period, me, them, tools) {
   const { half, mineAll } = pools(period, me, them, tools);
-  const n = {};
+  const n = {}, kept = new Set(keptOf(me, them).map((x) => x.id));
   const habits = mineAll.filter((x) => { const k = split(x.id)[0]; return (n[k] = (n[k] || 0) + 1) <= CAP[k] * 3; });
-  return [...habits, ...Object.entries(half).filter(([g]) => g !== 'together' || them).flatMap(([, xs]) => xs)].filter(needsCheck);
+  return [...habits, ...Object.entries(half).filter(([g]) => g !== 'together' || them).flatMap(([, xs]) => xs)].filter((x) => needsCheck(x) && !kept.has(x.id));
 }
 
-// me and them: { state, seed, habits, kinds, saved }, them null when alone.
+// me and them: { state, seed, habits, kinds, taste, saved, done }, them null when
+// alone. done: ids of the squares ticked on a saved board.
 // Both phones get the same answer whoever asks. tools: { seeded, shuffleWith }.
 // ok: ids of squares found doable (see candidates), or null when unchecked.
+// With an outdated board saved, only the squares it can't keep are swapped.
 export function build(period, me, them, { seeded, shuffleWith }, ok = null) {
-  const can = (x) => !ok || !needsCheck(x) || ok.has(x.id);
   const { half, first, mineAll, theirsAll } = pools(period, me, them, { seeded, shuffleWith });
+  const theirs = keptOf(them, me), settled = theirs.length > 0 && !outdated(them.saved);
+  const savedIds = new Set(theirs.map((q) => q.id));
+  const old = outdated(me.saved) ? unpack(me.saved).squares : [];
+  const kept = keptOf(old.length ? me : null, them).filter((x) => me.done?.has(x.id) || !savedIds.has(x.id));
+  const keptIds = new Set(kept.map((x) => x.id));
+  const can = (x) => keptIds.has(x.id) || !ok || !needsCheck(x) || ok.has(x.id);
   const share = (list) => new Map(list.map((x) => [x.topic, x.share]));
   const pickHabits = (list, other, wins, taken) => {
     const o = share(other), n = {};
@@ -304,32 +403,58 @@ export function build(period, me, them, { seeded, shuffleWith }, ok = null) {
       return (n[k] = (n[k] || 0) + 1) <= CAP[k];
     }).slice(0, QUOTA.mine);
   };
-  const savedIds = new Set((them?.saved?.squares || []).map((q) => q.id));
   const taken = new Set([...savedIds].map(topicOf).filter(Boolean));
-  const mine = pickHabits(mineAll.filter(can), savedIds.size ? [] : theirsAll, first, taken);
-  if (them && !savedIds.size) for (const x of pickHabits(theirsAll, mineAll, !first, new Set())) taken.add(x.topic);
-  for (const x of mine) taken.add(x.topic);
+  const mine = pickHabits(mineAll.filter(can), settled ? [] : theirsAll, first, taken);
+  if (them && !settled) for (const x of pickHabits(theirsAll, mineAll, !first, new Set())) taken.add(x.topic);
+  for (const x of [...mine, ...kept]) if (x.topic) taken.add(x.topic);
 
   const shuffle = shuffleWith(seeded(`big:${period}:${me.seed}`));
-  const picks = [...mine], spare = [], spots = [];
+  const stay = [], fresh = [], spare = [], spots = [];
   for (const g of Object.keys(QUOTA)) {
-    if (g === 'mine' || (g === 'together' && !them)) continue;
-    const list0 = shuffle(half[g].filter((x) => can(x) && !savedIds.has(x.id) && !(x.topic && taken.has(x.topic)) && (!x.for || x.for === 'any' || me.kinds.has(x.for))));
-    // Up to four spot squares from what this person watches a lot, the rest for anything.
-    const special = list0.filter((x) => x.for && x.for !== 'any').slice(0, 4);
-    const list = g === 'spot' ? [...special, ...list0.filter((x) => !special.includes(x))] : list0;
-    picks.push(...list.slice(0, QUOTA[g]));
-    if (g !== 'together') (g === 'spot' ? spots : spare).push(...list.slice(QUOTA[g]));
+    const was = kept.filter((x) => x.group === g).sort((a, b) => !!me.done?.has(b.id) - !!me.done?.has(a.id));
+    const limit = Math.max(QUOTA[g], was.length);
+    const add = (list) => { for (const [i, x] of list.entries()) (i >= limit ? (g === 'spot' ? spots : spare) : keptIds.has(x.id) ? stay : fresh).push(x); };
+    if (g === 'mine') {
+      // A habit that is on the board in another way ("15 horror films") isn't added again.
+      const on = new Set(kept.map((x) => x.topic).filter(Boolean));
+      const more = mine.filter((x) => !on.has(x.topic)), must = more.filter((x) => x.first);
+      for (const x of [...was.filter((y) => me.done?.has(y.id)), ...must, ...was.filter((y) => !me.done?.has(y.id)), ...more.filter((y) => !y.first)].slice(0, limit)) (keptIds.has(x.id) ? stay : fresh).push(x);
+      continue;
+    }
+    if (g === 'together' && !them) { stay.push(...was); continue; }
+    let stacks = was.filter((x) => x.stack).length;
+    const more = shuffle(half[g].filter((x) => can(x) && !keptIds.has(x.id) && !savedIds.has(x.id) && !(x.topic && taken.has(x.topic)))).filter((x) => !x.stack || ++stacks <= MAX_STACKS);
+    if (g === 'spot') {
+      // Up to four from what this person watches a lot, some of each kind, the rest for anything.
+      const all2 = [...was, ...more], special = [];
+      const byKind = [...me.kinds].filter((k) => k !== 'any').map((k) => all2.filter((x) => x.for === k));
+      for (let i = 0; byKind.some((xs) => xs[i]); i++) for (const xs of byKind) if (xs[i]) special.push(xs[i]);
+      add([...new Set([...was.filter((x) => me.done?.has(x.id)), ...special.slice(0, 4), ...all2])]);
+    } else if (g === 'together') add([...was, ...more].slice(0, limit));
+    else add([...was, ...more]);
   }
   // Short of habits (a new log), alone, or many squares not doable: fill up from the rest.
-  picks.push(...[...shuffle(spare), ...shuffle(spots)].slice(0, SIZE * SIZE - picks.length));
-  picks.push(...FILL.filter((x) => (Number(x.id.slice(4)) % 2 === 0) === first).slice(0, SIZE * SIZE - picks.length));
-  return { size: SIZE, big: true, squares: shuffle(picks) };
+  const total = SIZE * SIZE;
+  const short = (g) => old.filter((x) => x.group === g).length - kept.filter((x) => x.group === g).length;
+  const picks = [...stay, ...fresh.sort((a, b) => short(b.group) - short(a.group))].slice(0, total);
+  const rest = [...shuffle(spare), ...shuffle(spots)];
+  // A language stack left over is only for a board with fewer than it may have.
+  let stacks = picks.filter((x) => x.stack).length;
+  picks.push(...rest.filter((x) => !x.stack || ++stacks <= MAX_STACKS).slice(0, total - picks.length));
+  const on = new Set(picks.map((x) => x.id));
+  picks.push(...FILL.filter((x) => (Number(x.id.slice(4)) % 2 === 0) === first && !on.has(x.id) && !savedIds.has(x.id)).slice(0, total - picks.length));
+  if (!old.length) return { size: SIZE, big: true, squares: shuffle(picks) };
+  // The squares that stay keep their place.
+  const ids = new Set(old.map((x) => x.id)), placed = new Set(picks.map((x) => x.id));
+  const news = picks.filter((x) => !ids.has(x.id));
+  return { size: SIZE, big: true, squares: old.map((x) => (placed.has(x.id) ? x : news.shift())) };
 }
 
+// v: which rules a board was made with (see outdated).
+const V = 2;
 // checked: made from squares found doable. A board without it (from the first
 // version of the app that had this board) is made again.
-export const pack = (crd) => ({ size: crd.size, checked: true, squares: crd.squares.map((x) => ({ id: x.id, text: x.text, need: x.need })) });
+export const pack = (crd) => ({ size: crd.size, checked: true, v: V, squares: crd.squares.map((x) => ({ id: x.id, text: x.text, need: x.need })) });
 export const unpack = (saved) => ({
   size: saved.size, big: true,
   squares: saved.squares.map((q) => (q.id.startsWith('yp:') ? habitSquare(q.id, q.text, q.need || 1) : BY_ID.get(q.id) || { id: q.id, text: q.text, need: 1, group: 'big', kind: 'any', icon: '⭐', of: 'film', test: () => false })),
