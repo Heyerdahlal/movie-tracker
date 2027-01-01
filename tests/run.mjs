@@ -778,6 +778,8 @@ await test('bingo: the big yearly board from 2027 follows the calendar year and 
   await a.page.waitForSelector('.ideas li');
   const score = async () => Number((await text(a.page)).match(/(\d+) of 100/)[1]);
   const before = await score();
+  assert(/^Spot it on screen/.test(await a.page.locator('.blist h3').first().innerText()), 'what has to be remembered while watching comes first');
+  if (process.env.SHOT_LIST) { await a.page.evaluate(() => document.querySelector('.blist').scrollIntoView()); await a.page.screenshot({ path: process.env.SHOT_LIST }); }
   const spot = a.page.locator('.brow', { hasText: /./ }).and(a.page.locator('[data-row^="y:s:"]')).first();
   await spot.click();
   await a.page.click('#spot');

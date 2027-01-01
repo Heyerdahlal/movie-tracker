@@ -228,7 +228,8 @@ const FILL = Array.from({ length: 180 }, (_, i) => ({ id: `y:f:${i}`, group: 'bi
 export const isFill = (x) => x.id.startsWith('y:f:');
 const BY_ID = new Map([...POOL, ...FILL].map((x) => [x.id, x]));
 
-export const GROUPS = { mine: 'From what you usually watch', together: 'Together', big: 'Milestones', count: 'Stacks of films', country: 'Around the world', director: 'Directors', era: 'Back in time', theme: 'Themes', title: 'Title hunt', spot: 'Spot it on screen' };
+// In the order the list shows them. Spot it comes first: it has to be remembered while watching and ticked by hand.
+export const GROUPS = { spot: 'Spot it on screen', mine: 'From what you usually watch', together: 'Together', big: 'Milestones', count: 'Stacks of films', country: 'Around the world', director: 'Directors', era: 'Back in time', theme: 'Themes', title: 'Title hunt' };
 // Squares of each kind on a board: 100 in all.
 const QUOTA = { mine: 12, together: 7, big: 12, count: 11, country: 10, director: 8, era: 11, theme: 9, title: 10, spot: 10 };
 
